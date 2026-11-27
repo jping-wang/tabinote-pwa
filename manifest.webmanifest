@@ -1,0 +1,19 @@
+{
+  "name": "TabiNote 旅記 — 日本旅遊隨身助手",
+  "short_name": "TabiNote 旅記",
+  "description": "京都和紙風、長輩友善大字體日本旅遊 PWA：支援多次旅程與自訂日期區間、當日多城市管理、Google 地圖導航、即時天氣穿衣提醒、購物比價與記帳分帳。",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ECE8E0",
+  "theme_color": "#ECE8E0",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

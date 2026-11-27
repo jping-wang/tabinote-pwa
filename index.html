@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>TabiNote 旅記 — 京都和紙風日本旅遊助手</title>
+  <meta name="description" content="京都和紙風、長輩友善大字體日本旅遊 PWA：支援多次旅程與自訂日期區間、當日多城市管理、Google 地圖導航、即時天氣穿衣提醒、購物比價與記帳分帳。" />
+  <meta name="theme-color" content="#ECE8E0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="TabiNote 旅記" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="antialiased">
+  <div class="min-h-dvh max-w-md mx-auto ios-grouped-bg shadow-2xl flex flex-col relative">
+
+    <!-- Kyoto Washi Translucent Top Header -->
+    <header class="sticky top-0 z-20 px-4 pt-3 pb-2.5 ios-glass-top space-y-2">
+      <!-- App Brand Row -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <img src="./icons/icon.svg" alt="TabiNote 旅記" class="w-7 h-7 rounded-lg shrink-0 shadow-sm border border-[rgba(26,26,24,0.12)]" />
+          <span class="font-extrabold text-sm tracking-tight text-[#1A1A18] truncate">TabiNote 旅記</span>
+        </div>
+
+        <button id="installPwaBtn" type="button" class="hidden shrink-0 text-xs px-3 py-1.5 rounded-full kyoto-btn-primary font-bold shadow-sm">
+          📲 安裝
+        </button>
+      </div>
+
+      <!-- Trip Switcher & Date Range -->
+      <button id="openTripManagerBtn" type="button" class="w-full text-left min-w-0 group">
+        <div class="flex items-center gap-1.5">
+          <span id="headerTripTitle" class="font-extrabold text-xl tracking-tight text-[#1A1A18] truncate">2026 日本冬季 16 天</span>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937] font-bold shrink-0">切換 ⌄</span>
+        </div>
+        <div class="flex items-center gap-2 mt-0.5 text-sm font-semibold text-[#3E7043]">
+          <span id="headerDateRange" class="truncate">📅 12/15–12/30（共 16 天・點此改日期）</span>
+        </div>
+      </button>
+
+      <!-- Quick Pill Controls -->
+      <div class="grid grid-cols-2 gap-2">
+        <button id="fontSizeToggleBtn" type="button" aria-pressed="false" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18] text-sm font-bold shadow-sm active:scale-[0.98] transition">
+          🔍 放大文字
+        </button>
+        <button id="openCollabBtn" type="button" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043] text-sm font-bold shadow-sm active:scale-[0.98] transition">
+          👥 共同編輯
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Scrollable Grouped Content -->
+    <main id="appMain" class="flex-1 p-4 pb-32 space-y-4 overflow-y-auto"></main>
+
+    <!-- Kyoto Ink Pill Toast -->
+    <div id="toast" class="hidden fixed bottom-28 left-1/2 -translate-x-1/2 z-40 max-w-sm w-[90%] px-4 py-3 rounded-full bg-[#1A1A18]/95 text-white text-sm font-bold text-center shadow-xl"></div>
+
+    <!-- Bottom Sheet Modal -->
+    <div id="modalOverlay" class="hidden fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div id="modalContent" class="w-full max-w-md max-h-[88dvh] overflow-y-auto bg-[#ECE8E0] rounded-t-[28px] sm:rounded-[28px] px-4 pt-3 pb-6 space-y-4 shadow-2xl text-[#1A1A18]"></div>
+    </div>
+
+    <!-- Floating Pill Tab Bar -->
+    <nav class="fixed left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[416px] z-30 ios-floating-tabbar rounded-[30px] p-1.5 grid grid-cols-4 gap-1">
+      <button data-tab="itinerary" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
+        <span class="text-2xl leading-none mb-1">🗺️</span>
+        <span>行程導航</span>
+      </button>
+      <button data-tab="shopping" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
+        <span class="text-2xl leading-none mb-1">🛍️</span>
+        <span>購物查價</span>
+      </button>
+      <button data-tab="expenses" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
+        <span class="text-2xl leading-none mb-1">💴</span>
+        <span>記帳匯率</span>
+      </button>
+      <button data-tab="nearby" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
+        <span class="text-2xl leading-none mb-1">🍜</span>
+        <span>附近找店</span>
+      </button>
+    </nav>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

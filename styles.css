@@ -1,0 +1,119 @@
+/* TabiNote PWA — Kyoto Washi (京まいこ葱) + iOS HIG + Senior-Friendly High Legibility */
+:root {
+  color-scheme: light;
+  --kyoto-bg: #ECE8E0;
+  --kyoto-card: #FFFFFF;
+  --kyoto-pine: #3E7043;
+  --kyoto-forest: #245937;
+  --kyoto-sage: #E6F0E7;
+  --kyoto-gold: #C49332;
+  --kyoto-gold-tint: #FAF2DE;
+  --kyoto-vermilion: #9E2E22;
+  --kyoto-vermilion-tint: #FBEAE8;
+  --kyoto-ink: #1A1A18;
+  --kyoto-muted: #57544E;
+  --kyoto-sep: rgba(26, 26, 24, 0.10);
+}
+
+html {
+  font-size: 16px;
+}
+
+html.font-xlarge {
+  font-size: 19px;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang TC", "Noto Sans TC", sans-serif;
+  background-color: #DFDAD0;
+  color: var(--kyoto-ink);
+  -webkit-tap-highlight-color: transparent;
+  line-height: 1.5;
+}
+
+.ios-grouped-bg {
+  background-color: var(--kyoto-bg);
+}
+
+.ios-card {
+  background-color: var(--kyoto-card);
+  border-radius: 20px;
+  border: 1px solid var(--kyoto-sep);
+  box-shadow: 0 1px 3px rgba(26, 26, 24, 0.05);
+}
+
+.ios-glass-top {
+  background-color: rgba(236, 232, 224, 0.90);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  border-bottom: 1px solid var(--kyoto-sep);
+}
+
+.ios-floating-tabbar {
+  background-color: rgba(255, 255, 255, 0.90);
+  backdrop-filter: saturate(200%) blur(22px);
+  -webkit-backdrop-filter: saturate(200%) blur(22px);
+  border: 1px solid rgba(26, 26, 24, 0.08);
+  box-shadow: 0 10px 28px rgba(26, 26, 24, 0.14), 0 2px 6px rgba(26, 26, 24, 0.08);
+  bottom: max(0.9rem, calc(env(safe-area-inset-bottom) + 0.45rem));
+}
+
+.kyoto-btn-primary,
+.ios-btn-blue {
+  background-color: var(--kyoto-pine);
+  color: #FFFFFF;
+}
+.kyoto-btn-primary:active,
+.ios-btn-blue:active {
+  background-color: var(--kyoto-forest);
+}
+
+.kyoto-btn-deep,
+.ios-btn-green {
+  background-color: var(--kyoto-forest);
+  color: #FFFFFF;
+}
+.kyoto-btn-deep:active,
+.ios-btn-green:active {
+  background-color: #1B442A;
+}
+
+.ios-input {
+  background-color: var(--kyoto-bg);
+  border: 1.5px solid rgba(26, 26, 24, 0.14);
+  border-radius: 14px;
+  color: var(--kyoto-ink);
+}
+.ios-input:focus {
+  outline: none;
+  border-color: var(--kyoto-pine);
+  background-color: #FFFFFF;
+}
+
+.ios-sheet-handle {
+  width: 40px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: rgba(26, 26, 24, 0.22);
+  margin: 0 auto 12px auto;
+}
+
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.pb-safe {
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+}
+
+button, a, input, select {
+  touch-action: manipulation;
+}
+
+input, select, textarea {
+  font-size: 1rem;
+}

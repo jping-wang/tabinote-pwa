@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="kyotoPine" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3E7043"/>
+      <stop offset="100%" stop-color="#245937"/>
+    </linearGradient>
+    <linearGradient id="washiPaper" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F5F2EB"/>
+      <stop offset="100%" stop-color="#ECE8E0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Kyoto Pine Rounded Badge -->
+  <rect width="512" height="512" rx="116" fill="url(#kyotoPine)"/>
+  <rect x="16" y="16" width="480" height="480" rx="102" fill="none" stroke="#FAF2DE" stroke-opacity="0.22" stroke-width="6"/>
+
+  <!-- Washi Travel Note Sheet -->
+  <rect x="76" y="76" width="360" height="360" rx="64" fill="url(#washiPaper)"/>
+
+  <!-- Gold Kanzashi Bookmark Ribbon -->
+  <path d="M342 76 L392 76 L392 164 L367 146 L342 164 Z" fill="#C49332"/>
+
+  <!-- Kyoto Vermilion Sun / Hanko Seal -->
+  <circle cx="316" cy="184" r="38" fill="#9E2E22"/>
+
+  <!-- Mt. Fuji Silhouette in Pine & Deep Forest -->
+  <path d="M108 352 L212 206 L272 206 L392 352 Z" fill="#3E7043"/>
+  <path d="M242 206 L272 206 L392 352 L268 352 Z" fill="#245937" opacity="0.55"/>
+  <!-- Crisp Snow Cap -->
+  <path d="M174 260 L212 206 L272 206 L312 260 L282 246 L256 266 L230 246 L202 264 Z" fill="#FFFFFF"/>
+
+  <!-- Travel Notebook Lines at Base -->
+  <rect x="116" y="372" width="280" height="14" rx="7" fill="#C49332" opacity="0.85"/>
+  <rect x="148" y="398" width="216" height="10" rx="5" fill="#57544E" opacity="0.32"/>
+</svg>
