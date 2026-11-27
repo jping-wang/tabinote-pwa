@@ -97,6 +97,21 @@ export const NEARBY_PRESETS = {
   ]
 };
 
+export const JAPAN_PHRASE_CARDS = [
+  { id: 'ph-1', category: '購物結帳', zh: '請問可以免稅嗎？', jp: '免税できますか？', kana: 'めんぜい できますか？' },
+  { id: 'ph-2', category: '購物結帳', zh: '請給我購物袋', jp: '袋をください', kana: 'ふくろを ください' },
+  { id: 'ph-3', category: '購物結帳', zh: '可以用信用卡嗎？', jp: 'クレジットカードは使えますか？', kana: 'くれじっとかーどは つかえますか？' },
+  { id: 'ph-4', category: '餐廳點餐', zh: '請幫我結帳', jp: 'お会計お願いします', kana: 'おかいけい おねがいします' },
+  { id: 'ph-5', category: '餐廳點餐', zh: '飲料請去冰', jp: '氷なしでお願いします', kana: 'こおりなしで おねがいします' },
+  { id: 'ph-6', category: '餐廳點餐', zh: '請問有中文菜單嗎？', jp: '中国語のメニューはありますか？', kana: 'ちゅうごくごの めにゅーは ありますか？' },
+  { id: 'ph-7', category: '餐廳點餐', zh: '我不吃生食與牛肉', jp: '生ものと牛肉は食べられません', kana: 'なまものと ぎゅうにくは たべられません' },
+  { id: 'ph-8', category: '交通問路', zh: '請問廁所在哪裡？', jp: 'トイレはどこですか？', kana: 'といれは どこですか？' },
+  { id: 'ph-9', category: '交通問路', zh: '請載我到這個地址', jp: 'この住所までお願いします', kana: 'このじゅうしょまで おねがいします' },
+  { id: 'ph-10', category: '交通問路', zh: '請問這個方向對嗎？', jp: 'この方向で合っていますか？', kana: 'このほうこうで あっていますか？' },
+  { id: 'ph-11', category: '緊急求助', zh: '不好意思，請幫幫我', jp: 'すみません、助けてください', kana: 'すみません、たすけてください' },
+  { id: 'ph-12', category: '緊急求助', zh: '我和家人走散了', jp: '家族とはぐれました', kana: 'かぞくと はぐれました' }
+];
+
 export function getAllCitiesMap(customCities = {}) {
   return { ...JAPAN_CITIES, ...customCities };
 }
@@ -161,7 +176,10 @@ export function createNewTrip({ title, startDate, endDate, budgetJpy = 150000, d
     currentUser: '我',
     days: generateDaysForRange(startDate, endDate, [], [defaultCity]),
     shoppingList: [],
-    expenses: []
+    expenses: [],
+    tickets: [
+      { id: 'tk-vjw', title: 'Visit Japan Web 入境 QR Code', category: '入境通關', note: '過海關與領行李申報時出示', image: '' }
+    ]
   };
 }
 
@@ -259,6 +277,10 @@ export function createDefaultJapanWinterTrip() {
       { id: 'ex-1', date: '12/15', title: "N'EX 成田特快來回票 (2人)", category: '交通', amountJpy: 10000, payment: '信用卡', paidBy: '我', splitBetween: ['我', '旅伴 A'] },
       { id: 'ex-2', date: '12/15', title: '思出橫丁 串燒晚餐', category: '美食', amountJpy: 5400, payment: '現金', paidBy: '旅伴 A', splitBetween: ['我', '旅伴 A'] },
       { id: 'ex-3', date: '12/16', title: '淺草今半 午間壽喜燒', category: '美食', amountJpy: 11200, payment: '信用卡', paidBy: '我', splitBetween: ['我', '旅伴 A'] }
+    ],
+    tickets: [
+      { id: 'tk-1', title: 'Visit Japan Web 入境 QR Code', category: '入境通關', note: '抵達日本過海關時直接點開放大出示', image: '' },
+      { id: 'tk-2', title: '日本 eSIM / 網卡設定說明', category: '網路通訊', note: '下飛機連機場 Wi-Fi 啟用', image: '' }
     ]
   };
 }
@@ -284,6 +306,11 @@ export function normalizeWorkspaceState(raw) {
         ...d,
         cities: Array.isArray(d.cities) && d.cities.length > 0 ? d.cities : [d.cityKey || 'tokyo']
       }));
+      if (!Array.isArray(t.tickets)) {
+        t.tickets = [
+          { id: 'tk-vjw', title: 'Visit Japan Web 入境 QR Code', category: '入境通關', note: '過海關與領行李申報時出示', image: '' }
+        ];
+      }
     });
     if (!raw.trips.some((t) => t.id === raw.activeTripId)) {
       raw.activeTripId = raw.trips[0].id;

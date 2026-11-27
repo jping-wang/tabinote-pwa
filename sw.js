@@ -1,5 +1,5 @@
 // TabiNote Service Worker — Offline-first static caching + Network-first API fallback
-const CACHE_NAME = 'tabinote-pwa-v7';
+const CACHE_NAME = 'tabinote-pwa-v8';
 const STATIC_ASSETS = [
   './',
   './index.html',

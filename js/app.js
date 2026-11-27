@@ -2,6 +2,7 @@ import {
   PRICE_SEARCH_PLATFORMS,
   ZH_TO_JP_KEYWORDS,
   NEARBY_PRESETS,
+  JAPAN_PHRASE_CARDS,
   getAllCitiesMap,
   formatShortRange,
   generateDaysForRange,
@@ -1332,6 +1333,254 @@ function openCollabModal() {
   };
 }
 
+// --- iOS Sheet 4: Japanese Point-and-Show Phrase Cards (Senior-Friendly + Voice) ---
+let selectedPhraseCategory = '全部';
+
+function speakJapanese(text) {
+  if (!('speechSynthesis' in window)) {
+    showToast('此瀏覽器不支援語音朗讀，可直接出示畫面給店員看');
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'ja-JP';
+    utter.rate = 0.85;
+    window.speechSynthesis.speak(utter);
+  } catch (_) {
+    showToast('無法播放語音，請直接出示畫面給店員看');
+  }
+}
+
+function openPhraseModal(activePhraseId = null) {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+
+  if (activePhraseId) {
+    const ph = JAPAN_PHRASE_CARDS.find((p) => p.id === activePhraseId);
+    if (!ph) return;
+    box.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="flex items-center justify-between gap-2">
+        <button id="backToPhrasesBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">← 返回列表</button>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18]">關閉</button>
+      </div>
+
+      <div class="ios-card p-6 text-center space-y-4">
+        <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[#FAF2DE] text-[#4A3810]">${esc(ph.category)}・可直接出示給店員看</span>
+        <div class="text-3xl font-extrabold text-[#1A1A18] leading-snug tracking-wide py-2">${esc(ph.jp)}</div>
+        <div class="text-sm font-semibold text-[#57544E]">${esc(ph.kana)}</div>
+        <div class="pt-3 border-t border-[rgba(26,26,24,0.10)] text-lg font-extrabold text-[#3E7043]">
+          ${esc(ph.zh)}
+        </div>
+        <button id="speakPhraseBtn" type="button" class="w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold shadow-sm">
+          🔊 唸出日語發音
+        </button>
+      </div>
+    `;
+    modal.classList.remove('hidden');
+    document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+    document.getElementById('backToPhrasesBtn').onclick = () => openPhraseModal(null);
+    document.getElementById('speakPhraseBtn').onclick = () => speakJapanese(ph.jp);
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+    return;
+  }
+
+  const categories = ['全部', '購物結帳', '餐廳點餐', '交通問路', '緊急求助'];
+  const list = selectedPhraseCategory === '全部'
+    ? JAPAN_PHRASE_CARDS
+    : JAPAN_PHRASE_CARDS.filter((p) => p.category === selectedPhraseCategory);
+
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">🗣️ 手指日語溝通卡</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+    </div>
+    <p class="text-xs font-semibold text-[#57544E]">點擊任一張卡片即可「超大字體全螢幕」出示給日本店員看，也支援日語發音。</p>
+
+    <div class="flex gap-1.5 overflow-x-auto hide-scrollbar pb-1">
+      ${categories.map((cat) => `
+        <button type="button" data-action="phrase-cat" data-cat="${cat}" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-extrabold transition ${
+          selectedPhraseCategory === cat
+            ? 'bg-[#3E7043] text-white'
+            : 'bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18]'
+        }">${cat}</button>
+      `).join('')}
+    </div>
+
+    <div class="space-y-2.5">
+      ${list.map((ph) => `
+        <button type="button" data-action="open-phrase-card" data-id="${ph.id}" class="w-full text-left ios-card p-4 hover:border-[#3E7043] active:scale-[0.99] transition space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-base font-extrabold text-[#1A1A18]">${esc(ph.zh)}</span>
+            <span class="shrink-0 text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937]">放大出示 ↗</span>
+          </div>
+          <div class="text-base font-bold text-[#245937]">${esc(ph.jp)}</div>
+          <div class="text-xs text-[#57544E]">${esc(ph.kana)}</div>
+        </button>
+      `).join('')}
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+
+  box.querySelectorAll('[data-action="phrase-cat"]').forEach((btn) => {
+    btn.onclick = () => {
+      selectedPhraseCategory = btn.dataset.cat;
+      openPhraseModal(null);
+    };
+  });
+
+  box.querySelectorAll('[data-action="open-phrase-card"]').forEach((btn) => {
+    btn.onclick = () => openPhraseModal(btn.dataset.id);
+  });
+}
+
+// --- iOS Sheet 5: Quick Ticket & Visit Japan Web Wallet ---
+let pendingTicketImage = '';
+
+function openTicketsModal() {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  const trip = getActiveTrip();
+  if (!Array.isArray(trip.tickets)) trip.tickets = [];
+
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">🎟️ 常用票券與 VJW 快速夾</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+    </div>
+    <p class="text-xs font-semibold text-[#57544E]">集中放 Visit Japan Web QR Code、JR Pass、新幹線票或飯店確認單，過海關與進站時 1 秒放大出示。</p>
+
+    <!-- Existing Tickets -->
+    <div class="space-y-3">
+      ${trip.tickets.length === 0 ? `<div class="ios-card p-5 text-center text-sm font-semibold text-[#57544E]">尚未加入任何票券，可在下方新增。</div>` : ''}
+      ${trip.tickets.map((tk) => `
+        <div class="ios-card p-4 space-y-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FAF2DE] text-[#4A3810]">${esc(tk.category || '票券')}</span>
+              <div class="text-base font-extrabold text-[#1A1A18] mt-1">${esc(tk.title)}</div>
+              ${tk.note ? `<div class="text-xs text-[#57544E] mt-0.5">📝 ${esc(tk.note)}</div>` : ''}
+            </div>
+            <button type="button" data-action="delete-ticket" data-id="${tk.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑</button>
+          </div>
+
+          ${tk.image ? `
+            <button type="button" data-action="view-ticket-img" data-id="${tk.id}" class="w-full rounded-2xl overflow-hidden border border-[rgba(26,26,24,0.12)] bg-[#ECE8E0] block">
+              <img src="${tk.image}" alt="${esc(tk.title)}" class="w-full max-h-44 object-contain bg-white" />
+              <div class="py-2 text-sm font-extrabold text-white bg-[#3E7043] text-center">🔍 點此全螢幕放大出示</div>
+            </button>
+          ` : ''}
+
+          <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#ECE8E0] hover:bg-[#E1DDD3] text-[#1A1A18] text-sm font-bold cursor-pointer transition">
+            📷 ${tk.image ? '更換票券／QR Code 截圖' : '上傳票券／QR Code 截圖'}
+            <input type="file" accept="image/*" data-action="upload-ticket-img" data-id="${tk.id}" class="hidden" />
+          </label>
+        </div>
+      `).join('')}
+    </div>
+
+    <!-- Add New Ticket Form -->
+    <form id="addTicketForm" class="ios-card p-4 space-y-2.5">
+      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 新增常用票券／憑證</div>
+      <div class="grid grid-cols-3 gap-2">
+        <input name="title" type="text" placeholder="例：新幹線車票、保險單" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
+        <select name="category" class="px-2 py-2 ios-input text-xs font-bold">
+          <option>入境通關</option><option>交通票券</option><option>住宿確認</option><option>門票憑證</option><option>網路通訊</option>
+        </select>
+      </div>
+      <input name="note" type="text" placeholder="備註（訂位代號、有效日期等）" class="w-full px-3 py-2 ios-input text-sm" />
+      <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#ECE8E0] border border-dashed border-[rgba(26,26,24,0.25)] text-sm font-bold text-[#3E7043] cursor-pointer">
+        📷 ${pendingTicketImage ? '已選取截圖（點此更換）' : '選擇截圖或照片（選填）'}
+        <input id="newTicketImgInput" type="file" accept="image/*" class="hidden" />
+      </label>
+      <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">✅ 加入常用票券夾</button>
+    </form>
+  `;
+
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => {
+    pendingTicketImage = '';
+    modal.classList.add('hidden');
+  };
+  modal.onclick = (e) => {
+    if (e.target === modal) {
+      pendingTicketImage = '';
+      modal.classList.add('hidden');
+    }
+  };
+
+  box.querySelectorAll('[data-action="view-ticket-img"]').forEach((btn) => {
+    btn.onclick = () => {
+      const tk = trip.tickets.find((t) => t.id === btn.dataset.id);
+      if (tk?.image) openPhotoLightbox(tk.image, tk.title);
+    };
+  });
+
+  box.querySelectorAll('[data-action="upload-ticket-img"]').forEach((input) => {
+    input.onchange = async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const tk = trip.tickets.find((t) => t.id === input.dataset.id);
+      if (!tk) return;
+      showToast('正在處理票券圖片...');
+      try {
+        tk.image = await compressImageFile(file, 1200, 0.82);
+        persist();
+        openTicketsModal();
+        showToast('✅ 已更新票券截圖');
+      } catch (_) {
+        showToast('圖片讀取失敗，請重試');
+      }
+    };
+  });
+
+  box.querySelectorAll('[data-action="delete-ticket"]').forEach((btn) => {
+    btn.onclick = () => {
+      trip.tickets = trip.tickets.filter((t) => t.id !== btn.dataset.id);
+      persist();
+      openTicketsModal();
+      showToast('已刪除該票券');
+    };
+  });
+
+  const newTicketImgInput = document.getElementById('newTicketImgInput');
+  if (newTicketImgInput) {
+    newTicketImgInput.onchange = async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        pendingTicketImage = await compressImageFile(file, 1200, 0.82);
+        openTicketsModal();
+        showToast('✅ 已選取截圖，請點「加入常用票券夾」');
+      } catch (_) {
+        showToast('圖片讀取失敗');
+      }
+    };
+  }
+
+  document.getElementById('addTicketForm').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    trip.tickets.unshift({
+      id: 'tk-' + Date.now(),
+      title: (fd.get('title') || '').trim(),
+      category: fd.get('category') || '票券',
+      note: (fd.get('note') || '').trim(),
+      image: pendingTicketImage
+    });
+    pendingTicketImage = '';
+    persist();
+    openTicketsModal();
+    showToast('✅ 已加入常用票券夾');
+  };
+}
+
 // --- Main Render & Event Binding ---
 function render() {
   applyFontPreference();
@@ -1793,6 +2042,8 @@ document.querySelectorAll('.nav-btn').forEach((btn) => {
 
 document.getElementById('openTripManagerBtn').onclick = openTripManagerModal;
 document.getElementById('openCollabBtn').onclick = openCollabModal;
+document.getElementById('openPhraseBtn').onclick = () => openPhraseModal(null);
+document.getElementById('openTicketsBtn').onclick = openTicketsModal;
 
 document.getElementById('fontSizeToggleBtn').onclick = () => {
   ui.isXLargeFont = !ui.isXLargeFont;
