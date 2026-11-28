@@ -1048,41 +1048,42 @@ function renderNearby() {
   `;
 }
 
-// --- iOS Sheet 1: Multi-Country Trip Manager & Edit Date Range ---
-function openTripManagerModal() {
-  const modal = document.getElementById('modalOverlay');
-  const box = document.getElementById('modalContent');
+// --- Dedicated Tab 1 (Far Left): Multi-Country Trips Manager View ---
+function buildCountryCityOptionsHtml(countryCode) {
+  const prof = getCountryProfile(countryCode);
+  return Object.entries(prof.cities).map(([k, c]) => `<option value="${k}">${esc(c.name)}</option>`).join('');
+}
+
+function renderTrips() {
   const activeTrip = getActiveTrip();
   const activeProfile = getActiveProfile();
   const cur = getCurrency();
 
-  const buildCityOptionsHtml = (countryCode) => {
-    const prof = getCountryProfile(countryCode);
-    return Object.entries(prof.cities).map(([k, c]) => `<option value="${k}">${esc(c.name)}</option>`).join('');
-  };
-
-  box.innerHTML = `
-    <div class="ios-sheet-handle"></div>
-    <div class="flex items-center justify-between">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">✈️ 旅程管理（支援多國）</h2>
-      <button id="closeModalBtn" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
-    </div>
-
+  return `
     <!-- Saved Trips List -->
-    <section class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[#1A1A18]">📂 我的所有旅程（點選切換）</div>
-      <div class="space-y-2">
+    <section class="ios-card p-4 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h2 class="text-base font-extrabold text-[#1A1A18]">✈️ 我的所有旅程（共 ${workspace.trips.length} 趟）</h2>
+      </div>
+      <p class="text-xs font-semibold text-[#57544E]">點選任一趟旅程即可立即切換並查看每日行程、天氣與記帳。</p>
+      <div class="space-y-2.5">
         ${workspace.trips.map((t) => {
           const isCur = t.id === workspace.activeTripId;
           const tp = getCountryProfile(t.countryCode || 'JP');
+          const totalSpots = (t.days || []).reduce((sum, d) => sum + (d.items?.length || 0), 0);
           return `
-            <div class="flex items-center justify-between gap-2 p-3 rounded-2xl ${isCur ? 'bg-[#E6F0E7] border border-[#3E7043]/40' : 'bg-[#ECE8E0]'}">
-              <button data-action="switch-trip" data-id="${t.id}" class="text-left flex-1 min-w-0">
-                <div class="text-sm font-extrabold text-[#1A1A18] truncate">${isCur ? '✅ ' : ''}${tp.flag} ${esc(t.tripTitle)}</div>
-                <div class="text-xs font-semibold text-[#57544E] mt-0.5">${t.startDate} ～ ${t.endDate}（共 ${t.days.length} 天 · ${esc(t.currencyCode || tp.currencyCode)}）</div>
+            <div class="flex items-center justify-between gap-2 p-3.5 rounded-2xl transition ${isCur ? 'bg-[#E6F0E7] border-2 border-[#3E7043]/50 shadow-sm' : 'bg-[#ECE8E0] border border-transparent'}">
+              <button type="button" data-action="switch-trip" data-id="${t.id}" class="text-left flex-1 min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-base font-extrabold text-[#1A1A18] truncate">${tp.flag} ${esc(t.tripTitle)}</span>
+                  ${isCur ? `<span class="shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-[#3E7043] text-white font-bold">目前檢視</span>` : ''}
+                </div>
+                <div class="text-xs font-semibold text-[#57544E] mt-1">
+                  📅 ${t.startDate} ～ ${t.endDate}（${t.days.length} 天 · ${totalSpots} 個行程 · ${esc(t.currencyCode || tp.currencyCode)}）
+                </div>
               </button>
               ${workspace.trips.length > 1 ? `
-                <button data-action="delete-trip" data-id="${t.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">刪除</button>
+                <button type="button" data-action="delete-trip" data-id="${t.id}" class="shrink-0 px-3 py-2 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑 刪除</button>
               ` : ''}
             </div>`;
         }).join('')}
@@ -1091,157 +1092,73 @@ function openTripManagerModal() {
 
     <!-- Edit Current Trip Dates, Title & Currency -->
     <form id="editCurrentTripForm" class="ios-card p-4 space-y-3">
-      <div class="text-sm font-extrabold text-[#1A1A18]">✎ 修改目前旅程設定（${activeProfile.flag} ${esc(activeProfile.name)}）</div>
+      <div class="text-base font-extrabold text-[#1A1A18]">✎ 修改目前旅程設定（${activeProfile.flag} ${esc(activeProfile.name)}）</div>
       <div class="space-y-1">
-        <label class="block text-xs font-bold text-[#57544E]">旅程名稱</label>
-        <input name="title" type="text" value="${esc(activeTrip.tripTitle)}" required class="w-full px-3 py-2 ios-input font-semibold" />
+        <label class="block text-sm font-bold text-[#1A1A18]">旅程名稱</label>
+        <input name="title" type="text" value="${esc(activeTrip.tripTitle)}" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="space-y-1">
-          <label class="block text-xs font-bold text-[#57544E]">出發日期</label>
-          <input name="startDate" type="date" value="${activeTrip.startDate}" required class="w-full px-2.5 py-2 ios-input font-mono text-sm" />
+          <label class="block text-sm font-bold text-[#1A1A18]">出發日期</label>
+          <input name="startDate" type="date" value="${activeTrip.startDate}" required class="w-full px-2.5 py-2.5 ios-input font-mono text-sm" />
         </div>
         <div class="space-y-1">
-          <label class="block text-xs font-bold text-[#57544E]">回程日期</label>
-          <input name="endDate" type="date" value="${activeTrip.endDate}" required class="w-full px-2.5 py-2 ios-input font-mono text-sm" />
+          <label class="block text-sm font-bold text-[#1A1A18]">回程日期</label>
+          <input name="endDate" type="date" value="${activeTrip.endDate}" required class="w-full px-2.5 py-2.5 ios-input font-mono text-sm" />
         </div>
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="space-y-1">
-          <label class="block text-xs font-bold text-[#57544E]">貨幣代碼（例：JPY/KRW/EUR）</label>
-          <input name="currencyCode" type="text" value="${esc(cur.code)}" required class="w-full px-3 py-2 ios-input font-mono font-bold uppercase" />
+          <label class="block text-sm font-bold text-[#1A1A18]">貨幣代碼</label>
+          <input name="currencyCode" type="text" value="${esc(cur.code)}" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold uppercase" />
         </div>
         <div class="space-y-1">
-          <label class="block text-xs font-bold text-[#57544E]">總預算（${esc(cur.symbol)}）</label>
-          <input name="budgetJpy" type="number" value="${activeTrip.budgetJpy}" required class="w-full px-3 py-2 ios-input font-mono font-bold" />
+          <label class="block text-sm font-bold text-[#1A1A18]">總預算（${esc(cur.symbol)}）</label>
+          <input name="budgetJpy" type="number" value="${activeTrip.budgetJpy}" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold" />
         </div>
       </div>
-      <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">儲存目前旅程設定</button>
+      <button type="submit" class="w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold shadow-sm">✅ 儲存目前旅程設定</button>
     </form>
 
     <!-- Create New Multi-Country Trip -->
     <form id="createTripForm" class="ios-card p-4 space-y-3">
-      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 建立新旅程（支援日本、韓國、泰國、歐洲、美國等）</div>
+      <div class="text-base font-extrabold text-[#1A1A18]">➕ 建立全新旅程（支援多國）</div>
       <div>
-        <label class="block text-xs font-bold text-[#57544E] mb-1">目的地國家（自動切換幣別、語系、天氣與緊急電話）</label>
+        <label class="block text-sm font-bold text-[#1A1A18] mb-1">目的地國家（自動切換幣別、語系與緊急電話）</label>
         <select id="newTripCountrySelect" name="countryCode" class="w-full px-3 py-2.5 ios-input font-bold">
           ${Object.values(COUNTRY_PROFILES).map((p) => `<option value="${p.code}">${p.flag} ${esc(p.name)}（${p.currencyCode} ${p.currencySymbol}）</option>`).join('')}
         </select>
       </div>
-      <input name="title" type="text" placeholder="旅程名稱（例：2027 首爾賞櫻 5 天）" required class="w-full px-3 py-2 ios-input" />
+      <div class="space-y-1">
+        <label class="block text-sm font-bold text-[#1A1A18]">旅程名稱</label>
+        <input name="title" type="text" placeholder="例如：2027 首爾賞櫻 5 天" required class="w-full px-3.5 py-2.5 ios-input" />
+      </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div>
-          <label class="block text-xs font-bold text-[#57544E] mb-1">出發日</label>
-          <input name="startDate" type="date" value="2027-04-01" required class="w-full px-2.5 py-2 ios-input font-mono text-sm" />
+          <label class="block text-sm font-bold text-[#1A1A18] mb-1">出發日</label>
+          <input name="startDate" type="date" value="2027-04-01" required class="w-full px-2.5 py-2.5 ios-input font-mono text-sm" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-[#57544E] mb-1">回程日</label>
-          <input name="endDate" type="date" value="2027-04-06" required class="w-full px-2.5 py-2 ios-input font-mono text-sm" />
+          <label class="block text-sm font-bold text-[#1A1A18] mb-1">回程日</label>
+          <input name="endDate" type="date" value="2027-04-06" required class="w-full px-2.5 py-2.5 ios-input font-mono text-sm" />
         </div>
       </div>
       <div>
-        <label class="block text-xs font-bold text-[#57544E] mb-1">主要城市</label>
-        <select id="newTripCitySelect" name="defaultCity" class="w-full px-3 py-2 ios-input font-bold">
-          ${buildCityOptionsHtml('JP')}
+        <label class="block text-sm font-bold text-[#1A1A18] mb-1">主要城市</label>
+        <select id="newTripCitySelect" name="defaultCity" class="w-full px-3 py-2.5 ios-input font-bold">
+          ${buildCountryCityOptionsHtml('JP')}
         </select>
       </div>
-      <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-deep text-sm font-extrabold">✨ 建立並切換到新旅程</button>
+      <button type="submit" class="w-full py-3.5 rounded-2xl kyoto-btn-deep text-base font-extrabold shadow-sm">✨ 建立並切換到新旅程</button>
     </form>
   `;
+}
 
-  modal.classList.remove('hidden');
-  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
-  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
-
-  const countrySel = document.getElementById('newTripCountrySelect');
-  const citySel = document.getElementById('newTripCitySelect');
-  if (countrySel && citySel) {
-    countrySel.onchange = () => {
-      citySel.innerHTML = buildCityOptionsHtml(countrySel.value);
-    };
-  }
-
-  box.querySelectorAll('[data-action="switch-trip"]').forEach((btn) => {
-    btn.onclick = () => {
-      workspace.activeTripId = btn.dataset.id;
-      ui.selectedDayIdx = 0;
-      ui.selectedNearbyCityKey = null;
-      ui.priceKeyword = '';
-      persist();
-      ensureWeatherForSelectedDay();
-      modal.classList.add('hidden');
-      showToast(`已切換至「${getActiveTrip().tripTitle}」`);
-    };
-  });
-
-  box.querySelectorAll('[data-action="delete-trip"]').forEach((btn) => {
-    btn.onclick = () => {
-      if (workspace.trips.length <= 1) return;
-      workspace.trips = workspace.trips.filter((t) => t.id !== btn.dataset.id);
-      if (workspace.activeTripId === btn.dataset.id) {
-        workspace.activeTripId = workspace.trips[0].id;
-        ui.selectedDayIdx = 0;
-      }
-      persist();
-      openTripManagerModal();
-      showToast('已刪除該旅程');
-    };
-  });
-
-  document.getElementById('editCurrentTripForm').onsubmit = (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const startDate = fd.get('startDate');
-    const endDate = fd.get('endDate');
-    if (endDate < startDate) {
-      showToast('⚠️ 回程日期不能早於出發日期');
-      return;
-    }
-    const newCode = (fd.get('currencyCode') || cur.code).trim().toUpperCase();
-    activeTrip.tripTitle = fd.get('title').trim();
-    activeTrip.startDate = startDate;
-    activeTrip.endDate = endDate;
-    if (newCode && newCode !== activeTrip.currencyCode) {
-      activeTrip.currencyCode = newCode;
-      activeTrip.currencySymbol = newCode === 'JPY' ? '¥' : newCode === 'KRW' ? '₩' : newCode === 'THB' ? '฿' : newCode === 'EUR' ? '€' : newCode === 'GBP' ? '£' : `${newCode} `;
-      activeTrip.currencyName = newCode;
-    }
-    activeTrip.budgetJpy = Number(fd.get('budgetJpy')) || activeTrip.budgetJpy;
-    activeTrip.days = generateDaysForRange(startDate, endDate, activeTrip.days, activeTrip.days[0]?.cities || [Object.keys(activeProfile.cities)[0]]);
-    clampSelectedDay();
-    persist();
-    ensureWeatherForSelectedDay();
-    modal.classList.add('hidden');
-    showToast(`✅ 已更新為 ${formatShortRange(startDate, endDate)}（共 ${activeTrip.days.length} 天）`);
-  };
-
-  document.getElementById('createTripForm').onsubmit = (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const startDate = fd.get('startDate');
-    const endDate = fd.get('endDate');
-    if (endDate < startDate) {
-      showToast('⚠️ 回程日期不能早於出發日期');
-      return;
-    }
-    const created = createNewTrip({
-      countryCode: fd.get('countryCode') || 'JP',
-      title: fd.get('title').trim(),
-      startDate,
-      endDate,
-      defaultCity: fd.get('defaultCity')
-    });
-    workspace.trips.push(created);
-    workspace.activeTripId = created.id;
-    ui.selectedDayIdx = 0;
-    ui.selectedNearbyCityKey = null;
-    ui.priceKeyword = '';
-    persist();
-    ensureWeatherForSelectedDay();
-    modal.classList.add('hidden');
-    const prof = getCountryProfile(created.countryCode);
-    showToast(`🎉 已建立 ${prof.flag}「${created.tripTitle}」`);
-  };
+function openTripManagerModal() {
+  ui.activeTab = 'trips';
+  render();
+  const main = document.getElementById('appMain');
+  if (main) main.scrollTop = 0;
 }
 
 // --- iOS Sheet 2: Multi-City Picker & Add Global Custom City ---
@@ -2049,13 +1966,14 @@ function render() {
   const profile = getActiveProfile();
 
   document.getElementById('headerTripTitle').textContent = `${profile.flag} ${trip.tripTitle}`;
-  document.getElementById('headerDateRange').textContent = `📅 ${formatShortRange(trip.startDate, trip.endDate)}（共 ${trip.days.length} 天・點此切換或改日期）`;
+  document.getElementById('headerDateRange').textContent = `📅 ${formatShortRange(trip.startDate, trip.endDate)}（共 ${trip.days.length} 天）`;
   const phraseLabelEl = document.getElementById('phraseBtnLabel');
   if (phraseLabelEl) phraseLabelEl.textContent = profile.phraseLabel || '溝通卡';
   updateHeaderClock();
 
   const main = document.getElementById('appMain');
-  if (ui.activeTab === 'itinerary') main.innerHTML = renderItinerary();
+  if (ui.activeTab === 'trips') main.innerHTML = renderTrips();
+  else if (ui.activeTab === 'itinerary') main.innerHTML = renderItinerary();
   else if (ui.activeTab === 'shopping') main.innerHTML = renderShopping();
   else if (ui.activeTab === 'expenses') main.innerHTML = renderExpenses();
   else if (ui.activeTab === 'nearby') main.innerHTML = renderNearby();
@@ -2075,6 +1993,101 @@ function bindDynamicEvents() {
   const trip = getActiveTrip();
   const profile = getActiveProfile();
   const cur = getCurrency();
+
+  // Trips tab handlers
+  const newTripCountrySel = document.getElementById('newTripCountrySelect');
+  const newTripCitySel = document.getElementById('newTripCitySelect');
+  if (newTripCountrySel && newTripCitySel) {
+    newTripCountrySel.onchange = () => {
+      newTripCitySel.innerHTML = buildCountryCityOptionsHtml(newTripCountrySel.value);
+    };
+  }
+
+  main.querySelectorAll('[data-action="switch-trip"]').forEach((btn) => {
+    btn.onclick = () => {
+      workspace.activeTripId = btn.dataset.id;
+      ui.selectedDayIdx = 0;
+      ui.selectedNearbyCityKey = null;
+      ui.priceKeyword = '';
+      ui.activeTab = 'itinerary';
+      persist();
+      ensureWeatherForSelectedDay();
+      showToast(`已切換至「${getActiveTrip().tripTitle}」`);
+    };
+  });
+
+  main.querySelectorAll('[data-action="delete-trip"]').forEach((btn) => {
+    btn.onclick = () => {
+      if (workspace.trips.length <= 1) return;
+      workspace.trips = workspace.trips.filter((t) => t.id !== btn.dataset.id);
+      if (workspace.activeTripId === btn.dataset.id) {
+        workspace.activeTripId = workspace.trips[0].id;
+        ui.selectedDayIdx = 0;
+      }
+      persist();
+      showToast('已刪除該旅程');
+    };
+  });
+
+  const editTripForm = document.getElementById('editCurrentTripForm');
+  if (editTripForm) {
+    editTripForm.onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(editTripForm);
+      const startDate = fd.get('startDate');
+      const endDate = fd.get('endDate');
+      if (endDate < startDate) {
+        showToast('⚠️ 回程日期不能早於出發日期');
+        return;
+      }
+      const newCode = (fd.get('currencyCode') || cur.code).trim().toUpperCase();
+      trip.tripTitle = fd.get('title').trim();
+      trip.startDate = startDate;
+      trip.endDate = endDate;
+      if (newCode && newCode !== trip.currencyCode) {
+        trip.currencyCode = newCode;
+        trip.currencySymbol = newCode === 'JPY' ? '¥' : newCode === 'KRW' ? '₩' : newCode === 'THB' ? '฿' : newCode === 'EUR' ? '€' : newCode === 'GBP' ? '£' : `${newCode} `;
+        trip.currencyName = newCode;
+      }
+      trip.budgetJpy = Number(fd.get('budgetJpy')) || trip.budgetJpy;
+      trip.days = generateDaysForRange(startDate, endDate, trip.days, trip.days[0]?.cities || [Object.keys(profile.cities)[0]]);
+      clampSelectedDay();
+      persist();
+      ensureWeatherForSelectedDay();
+      showToast(`✅ 已更新為 ${formatShortRange(startDate, endDate)}（共 ${trip.days.length} 天）`);
+    };
+  }
+
+  const createTripForm = document.getElementById('createTripForm');
+  if (createTripForm) {
+    createTripForm.onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(createTripForm);
+      const startDate = fd.get('startDate');
+      const endDate = fd.get('endDate');
+      if (endDate < startDate) {
+        showToast('⚠️ 回程日期不能早於出發日期');
+        return;
+      }
+      const created = createNewTrip({
+        countryCode: fd.get('countryCode') || 'JP',
+        title: fd.get('title').trim(),
+        startDate,
+        endDate,
+        defaultCity: fd.get('defaultCity')
+      });
+      workspace.trips.push(created);
+      workspace.activeTripId = created.id;
+      ui.selectedDayIdx = 0;
+      ui.selectedNearbyCityKey = null;
+      ui.priceKeyword = '';
+      ui.activeTab = 'itinerary';
+      persist();
+      ensureWeatherForSelectedDay();
+      const prof = getCountryProfile(created.countryCode);
+      showToast(`🎉 已建立 ${prof.flag}「${created.tripTitle}」`);
+    };
+  }
 
   main.querySelectorAll('[data-action="open-trip-manager"]').forEach((btn) => {
     btn.onclick = openTripManagerModal;

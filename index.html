@@ -35,14 +35,14 @@
         </div>
       </div>
 
-      <!-- Trip Switcher & Date Range -->
+      <!-- Active Trip Banner (taps to open Trips tab) -->
       <button id="openTripManagerBtn" type="button" class="w-full text-left min-w-0 group">
         <div class="flex items-center gap-1.5">
           <span id="headerTripTitle" class="font-extrabold text-xl tracking-tight text-[#1A1A18] truncate">🇯🇵 2026 日本冬季 16 天</span>
-          <span class="text-xs px-2 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937] font-bold shrink-0">切換 ⌄</span>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937] font-bold shrink-0">管理 ↗</span>
         </div>
         <div class="flex items-center gap-2 mt-0.5 text-sm font-semibold text-[#3E7043]">
-          <span id="headerDateRange" class="truncate">📅 12/15–12/30（共 16 天・點此改日期）</span>
+          <span id="headerDateRange" class="truncate">📅 12/15–12/30（共 16 天）</span>
         </div>
       </button>
 
@@ -88,23 +88,27 @@
       <div id="modalContent" class="w-full max-w-md max-h-[88dvh] overflow-y-auto bg-[#ECE8E0] rounded-t-[28px] sm:rounded-[28px] px-4 pt-3 pb-6 space-y-4 shadow-2xl text-[#1A1A18]"></div>
     </div>
 
-    <!-- Floating Pill Tab Bar -->
-    <nav class="fixed left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[416px] z-30 ios-floating-tabbar rounded-[30px] p-1.5 grid grid-cols-4 gap-1">
+    <!-- Floating Pill Tab Bar (5 tabs, Trips on far left) -->
+    <nav class="fixed left-1/2 -translate-x-1/2 w-[calc(100%-20px)] max-w-[420px] z-30 ios-floating-tabbar rounded-[30px] p-1.5 grid grid-cols-5 gap-0.5">
+      <button data-tab="trips" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
+        <span class="text-2xl leading-none mb-1">✈️</span>
+        <span>旅程</span>
+      </button>
       <button data-tab="itinerary" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
         <span class="text-2xl leading-none mb-1">🗺️</span>
-        <span>行程導航</span>
+        <span>行程</span>
       </button>
       <button data-tab="shopping" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
         <span class="text-2xl leading-none mb-1">🛍️</span>
-        <span>購物查價</span>
+        <span>購物</span>
       </button>
       <button data-tab="expenses" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
         <span class="text-2xl leading-none mb-1">💴</span>
-        <span>記帳匯率</span>
+        <span>記帳</span>
       </button>
       <button data-tab="nearby" class="nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition">
         <span class="text-2xl leading-none mb-1">🍜</span>
-        <span>附近找店</span>
+        <span>附近</span>
       </button>
     </nav>
   </div>
