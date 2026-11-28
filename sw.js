@@ -1,5 +1,5 @@
 // TabiNote Service Worker — Network-First Auto-Update (for iOS Home Screen PWA) + Offline Fallback
-const CACHE_NAME = 'tabinote-pwa-v17';
+const CACHE_NAME = 'tabinote-pwa-v18';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -51,7 +51,18 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
+  const accept = request.headers.get('accept') || '';
+  if (accept.includes('text/event-stream')) return;
+
   const url = new URL(request.url);
+  if (
+    url.hostname.endsWith('firebasedatabase.app') ||
+    url.hostname.endsWith('firebaseio.com') ||
+    url.hostname.endsWith('supabase.co')
+  ) {
+    return;
+  }
+
   const isSameOrigin = url.origin === self.location.origin;
 
   // Network-first for both same-origin app shell and external APIs:

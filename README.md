@@ -20,17 +20,19 @@
 6. **共同編輯（支援三種方式）**
    - **同裝置即時同步**：透過 `BroadcastChannel` 多分頁即時連動。
    - **免伺服器分享連結**：點擊右上角「👥 共同編輯」→「複製分享連結」傳到 LINE 群組即可同步。
-   - **多裝置即時雲端共同編輯（選配 Supabase）**：在 Supabase 建立以下資料表並填入 URL 與 Anon Key 即可多人手機同步：
+   - **多裝置即時雲端共同編輯（選配 Firebase Realtime Database）**：在 Firebase 建立 Realtime Database、套用以下 Rules 並填入資料庫網址與專屬家庭房號即可多人即時同步，還可產生一鍵邀請連結傳到 LINE 給家人：
 
-```sql
-create table if not exists public.trip_rooms (
-  room_id text primary key,
-  payload jsonb not null,
-  updated_at bigint not null
-);
-alter table public.trip_rooms enable row level security;
-create policy "allow_all_trip_rooms" on public.trip_rooms
-  for all using (true) with check (true);
+```json
+{
+  "rules": {
+    "tabinote_rooms": {
+      "$roomId": {
+        ".read": true,
+        ".write": true
+      }
+    }
+  }
+}
 ```
 
 ## 本機啟動方式

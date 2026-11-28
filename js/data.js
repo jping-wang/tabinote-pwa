@@ -249,10 +249,22 @@ export function normalizeWorkspaceState(raw) {
     t.currencyCode = t.currencyCode || profile.currencyCode;
     t.currencySymbol = t.currencySymbol || profile.currencySymbol;
     t.currencyName = t.currencyName || profile.currencyName;
+    t.members = Array.isArray(t.members) && t.members.length > 0 ? t.members : ['我', '旅伴 A'];
+    t.currentUser = t.currentUser || t.members[0];
     t.days = (t.days || []).map((d) => ({
       ...d,
-      cities: Array.isArray(d.cities) && d.cities.length > 0 ? d.cities : [d.cityKey || firstCity]
+      cities: Array.isArray(d.cities) && d.cities.length > 0 ? d.cities : [d.cityKey || firstCity],
+      items: Array.isArray(d.items)
+        ? d.items.map((it) => ({ ...it, photos: Array.isArray(it.photos) ? it.photos : [] }))
+        : []
     }));
+    t.shoppingList = Array.isArray(t.shoppingList) ? t.shoppingList : [];
+    t.expenses = Array.isArray(t.expenses)
+      ? t.expenses.map((e) => ({
+          ...e,
+          splitBetween: Array.isArray(e.splitBetween) && e.splitBetween.length > 0 ? e.splitBetween : [e.paidBy || t.currentUser]
+        }))
+      : [];
     if (!Array.isArray(t.tickets)) {
       t.tickets = profile.defaultTickets.map((tk, i) => ({ ...tk, id: `tk-mig-${i}` }));
     }
