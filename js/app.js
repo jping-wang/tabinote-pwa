@@ -3,6 +3,7 @@ import {
   ZH_TO_JP_KEYWORDS,
   NEARBY_PRESETS,
   JAPAN_PHRASE_CARDS,
+  createDefaultWinterPackingList,
   getAllCitiesMap,
   formatShortRange,
   generateDaysForRange,
@@ -1581,6 +1582,349 @@ function openTicketsModal() {
   };
 }
 
+// --- iOS Sheet 6: Hotel Take-Me-Back Taxi Card & Emergency Contacts ---
+function openEmergencyModal(taxiHotelId = null) {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  const trip = getActiveTrip();
+  if (!Array.isArray(trip.hotels)) trip.hotels = [];
+  if (!trip.emergencyInfo) trip.emergencyInfo = { familyContact: '', insuranceNote: '' };
+
+  // Full-screen giant Taxi Card mode for showing directly to Japanese taxi drivers
+  if (taxiHotelId) {
+    const ht = trip.hotels.find((h) => h.id === taxiHotelId);
+    if (!ht) return;
+    const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${ht.jpName || ht.name} ${ht.address}`)}&travelmode=transit`;
+    const spokenText = `運転手さん、${ht.jpName || ht.name}までお願いします。住所は${ht.address}です。`;
+
+    box.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="flex items-center justify-between gap-2">
+        <button id="backToEmergencyBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">← 返回列表</button>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18]">關閉</button>
+      </div>
+
+      <div class="ios-card p-5 space-y-4 border-2 border-[#9E2E22]/30">
+        <div class="text-center space-y-1.5 pb-3 border-b border-[rgba(26,26,24,0.10)]">
+          <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[#FBEAE8] text-[#9E2E22]">🚕 請直接拿給計程車司機看</span>
+          <div class="text-2xl font-extrabold text-[#1A1A18] leading-snug pt-1">運転手さん、<br/>このホテルまでお願いします</div>
+          <div class="text-sm font-semibold text-[#57544E]">（司機先生，請載我到這間飯店）</div>
+        </div>
+
+        <div class="bg-[#FAF2DE] p-4 rounded-2xl space-y-2 text-center">
+          <div class="text-2xl font-extrabold text-[#1A1A18]">${esc(ht.jpName || ht.name)}</div>
+          ${ht.jpName && ht.name !== ht.jpName ? `<div class="text-sm font-bold text-[#57544E]">${esc(ht.name)}</div>` : ''}
+          <div class="text-lg font-extrabold text-[#245937] leading-snug pt-1">${esc(ht.address)}</div>
+          ${ht.phone ? `
+            <a href="tel:${esc(ht.phone)}" class="inline-block mt-1 px-4 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-base font-mono font-extrabold text-[#1A1A18]">
+              📞 ${esc(ht.phone)}
+            </a>
+          ` : ''}
+        </div>
+
+        <div class="space-y-2">
+          <button id="speakTaxiBtn" type="button" class="w-full py-3.5 rounded-2xl kyoto-btn-deep text-base font-extrabold shadow-sm">
+            🔊 唸出日語給司機聽
+          </button>
+          <a href="${navUrl}" target="_blank" rel="noopener" class="block w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold text-center shadow-sm">
+            🧭 Google 地圖導航回飯店 ↗
+          </a>
+        </div>
+      </div>
+    `;
+    modal.classList.remove('hidden');
+    document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+    document.getElementById('backToEmergencyBtn').onclick = () => openEmergencyModal(null);
+    document.getElementById('speakTaxiBtn').onclick = () => speakJapanese(spokenText);
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+    return;
+  }
+
+  const emergencyNumbers = [
+    { icon: '🚔', label: '日本報警電話', num: '110', desc: '遺失護照、治安求助' },
+    { icon: '🚑', label: '日本救護車／火警', num: '119', desc: '身體不適、緊急就醫' },
+    { icon: '🇹🇼', label: '駐日代表處急難救助（東京）', num: '080-1009-7179', desc: '24 小時旅外國人急難專線' },
+    { icon: '🇹🇼', label: '駐大阪辦事處急難救助', num: '090-8794-4568', desc: '關西地區 24 小時急難專線' },
+    { icon: '📞', label: '日本觀光局中文諮詢 (JNTO)', num: '050-3816-2787', desc: '24 小時免費中文旅遊／醫療協助' }
+  ];
+
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">🚕 帶我回飯店與緊急聯絡</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+    </div>
+
+    <!-- Section 1: Saved Hotels -->
+    <div class="space-y-3">
+      <div class="px-1 text-sm font-extrabold text-[#1A1A18]">🏨 住宿飯店計程車卡（走累或走散時點開給司機看）</div>
+      ${trip.hotels.length === 0 ? `<div class="ios-card p-4 text-center text-sm text-[#57544E]">尚未新增住宿飯店。</div>` : ''}
+      ${trip.hotels.map((ht) => {
+        const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${ht.jpName || ht.name} ${ht.address}`)}&travelmode=transit`;
+        return `
+          <div class="ios-card p-4 space-y-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                ${ht.dates ? `<span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FAF2DE] text-[#4A3810]">📅 ${esc(ht.dates)}</span>` : ''}
+                <div class="text-base font-extrabold text-[#1A1A18] mt-1">${esc(ht.name)}</div>
+                ${ht.jpName ? `<div class="text-sm font-bold text-[#245937]">${esc(ht.jpName)}</div>` : ''}
+                <div class="text-xs font-semibold text-[#57544E] mt-0.5">📍 ${esc(ht.address)}</div>
+                ${ht.phone ? `<div class="text-xs font-mono font-bold text-[#57544E] mt-0.5">📞 ${esc(ht.phone)}</div>` : ''}
+              </div>
+              <button type="button" data-action="delete-hotel" data-id="${ht.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑</button>
+            </div>
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button type="button" data-action="show-taxi-card" data-id="${ht.id}" class="py-2.5 px-3 rounded-xl bg-[#9E2E22] text-white text-sm font-extrabold">
+                🚕 放大給司機看
+              </button>
+              <a href="${navUrl}" target="_blank" rel="noopener" class="py-2.5 px-3 rounded-xl kyoto-btn-primary text-sm font-extrabold text-center">
+                🧭 導航回飯店
+              </a>
+            </div>
+          </div>`;
+      }).join('')}
+    </div>
+
+    <!-- Add Hotel Form -->
+    <form id="addHotelForm" class="ios-card p-4 space-y-2.5">
+      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 新增住宿飯店</div>
+      <div class="grid grid-cols-2 gap-2">
+        <input name="name" type="text" placeholder="中文名稱（例：新宿王子）" required class="px-3 py-2 ios-input text-sm font-semibold" />
+        <input name="dates" type="text" placeholder="日期（例：12/15–21）" class="px-3 py-2 ios-input text-sm" />
+      </div>
+      <input name="jpName" type="text" placeholder="日文飯店名稱（給司機看更清楚）" class="w-full px-3 py-2 ios-input text-sm" />
+      <input name="address" type="text" placeholder="日文地址（必填）" required class="w-full px-3 py-2 ios-input text-sm" />
+      <input name="phone" type="tel" placeholder="飯店電話（選填，如 03-3205-1111）" class="w-full px-3 py-2 ios-input text-sm font-mono" />
+      <button type="submit" class="w-full py-2.5 rounded-2xl kyoto-btn-primary text-sm font-extrabold">✅ 加入住宿飯店</button>
+    </form>
+
+    <!-- Section 2: Emergency Contacts -->
+    <section class="ios-card p-4 space-y-2.5 border border-[#9E2E22]/25">
+      <div class="text-sm font-extrabold text-[#9E2E22]">🆘 日本緊急求助電話（點號碼直接撥打）</div>
+      <div class="space-y-2">
+        ${emergencyNumbers.map((em) => `
+          <a href="tel:${em.num}" class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#ECE8E0] hover:bg-[#E1DDD3] transition">
+            <div class="min-w-0">
+              <div class="text-sm font-extrabold text-[#1A1A18]">${em.icon} ${em.label}</div>
+              <div class="text-xs text-[#57544E]">${em.desc}</div>
+            </div>
+            <span class="shrink-0 px-3 py-1.5 rounded-full bg-[#9E2E22] text-white font-mono text-xs font-extrabold">${em.num}</span>
+          </a>
+        `).join('')}
+      </div>
+    </section>
+
+    <!-- Section 3: Personal Family / Insurance Note -->
+    <form id="saveEmergencyNoteForm" class="ios-card p-4 space-y-2.5">
+      <div class="text-sm font-extrabold text-[#1A1A18]">📋 家人緊急電話與旅平險備註</div>
+      <input name="familyContact" type="text" value="${esc(trip.emergencyInfo.familyContact || '')}" placeholder="同行／台灣家人電話（例：兒子 0912-345-678）" class="w-full px-3 py-2 ios-input text-sm" />
+      <input name="insuranceNote" type="text" value="${esc(trip.emergencyInfo.insuranceNote || '')}" placeholder="旅平險公司、保單號碼與 24H 救援專線" class="w-full px-3 py-2 ios-input text-sm" />
+      <button type="submit" class="w-full py-2.5 rounded-2xl kyoto-btn-deep text-sm font-extrabold">💾 儲存個人緊急資訊</button>
+    </form>
+  `;
+
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+
+  box.querySelectorAll('[data-action="show-taxi-card"]').forEach((btn) => {
+    btn.onclick = () => openEmergencyModal(btn.dataset.id);
+  });
+
+  box.querySelectorAll('[data-action="delete-hotel"]').forEach((btn) => {
+    btn.onclick = () => {
+      trip.hotels = trip.hotels.filter((h) => h.id !== btn.dataset.id);
+      persist();
+      openEmergencyModal(null);
+      showToast('已刪除該飯店');
+    };
+  });
+
+  document.getElementById('addHotelForm').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    trip.hotels.push({
+      id: 'ht-' + Date.now(),
+      name: (fd.get('name') || '').trim(),
+      jpName: (fd.get('jpName') || '').trim(),
+      address: (fd.get('address') || '').trim(),
+      phone: (fd.get('phone') || '').trim(),
+      dates: (fd.get('dates') || '').trim()
+    });
+    persist();
+    openEmergencyModal(null);
+    showToast('✅ 已新增住宿飯店卡');
+  };
+
+  document.getElementById('saveEmergencyNoteForm').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    trip.emergencyInfo = {
+      familyContact: (fd.get('familyContact') || '').trim(),
+      insuranceNote: (fd.get('insuranceNote') || '').trim()
+    };
+    persist();
+    showToast('✅ 已儲存個人緊急資訊');
+  };
+}
+
+// --- iOS Sheet 7: Winter Packing Checklist ---
+let packingFilter = '全部';
+
+function openPackingModal() {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  const trip = getActiveTrip();
+  if (!Array.isArray(trip.packingList)) {
+    trip.packingList = createDefaultWinterPackingList();
+  }
+
+  const total = trip.packingList.length;
+  const packedCount = trip.packingList.filter((i) => i.packed).length;
+  const pct = total ? Math.round((packedCount / total) * 100) : 0;
+
+  const filtered = trip.packingList.filter((i) => {
+    if (packingFilter === '未備妥') return !i.packed;
+    if (packingFilter === '已備妥') return i.packed;
+    return true;
+  });
+
+  const categoriesOrder = ['證件與金錢', '網路與 3C', '冬季衣物與雨具', '藥品與小物', '其他'];
+  const grouped = {};
+  filtered.forEach((item) => {
+    const cat = item.category || '其他';
+    if (!grouped[cat]) grouped[cat] = [];
+    grouped[cat].push(item);
+  });
+
+  const orderedCats = [
+    ...categoriesOrder.filter((c) => grouped[c]?.length),
+    ...Object.keys(grouped).filter((c) => !categoriesOrder.includes(c))
+  ];
+
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">🧳 冬季出發前行李檢查清單</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+    </div>
+
+    <!-- Packing Progress Card -->
+    <section class="ios-card p-4 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-extrabold text-[#1A1A18]">
+          ${packedCount === total && total > 0 ? '🎉 全部行李已準備完成！' : `已備妥 ${packedCount} / ${total} 項`}
+        </span>
+        <span class="font-mono text-sm font-extrabold text-[#245937]">${pct}%</span>
+      </div>
+      <div class="h-3 rounded-full bg-[#ECE8E0] overflow-hidden">
+        <div class="h-full rounded-full bg-[#3E7043] transition-all" style="width:${pct}%"></div>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <div class="flex gap-1.5">
+          ${['全部', '未備妥', '已備妥'].map((f) => `
+            <button type="button" data-action="packing-filter" data-filter="${f}" class="px-3 py-1.5 rounded-full text-xs font-extrabold transition ${
+              packingFilter === f ? 'bg-[#3E7043] text-white' : 'bg-[#ECE8E0] text-[#1A1A18]'
+            }">${f}</button>
+          `).join('')}
+        </div>
+        <button id="resetPackingBtn" type="button" class="text-xs font-bold text-[#9E2E22] px-2.5 py-1.5 rounded-full bg-[#FBEAE8]">↺ 重置勾選</button>
+      </div>
+    </section>
+
+    <!-- Categorized Checklist -->
+    <div class="space-y-3">
+      ${orderedCats.length === 0 ? `<div class="ios-card p-5 text-center text-sm font-semibold text-[#57544E]">這個篩選分類下沒有項目。</div>` : ''}
+      ${orderedCats.map((cat) => `
+        <section class="ios-card p-4 space-y-2.5">
+          <div class="text-sm font-extrabold text-[#245937] pb-1.5 border-b border-[rgba(26,26,24,0.08)]">
+            📌 ${esc(cat)}（${grouped[cat].filter((i) => i.packed).length}/${grouped[cat].length}）
+          </div>
+          <div class="space-y-2">
+            ${grouped[cat].map((item) => `
+              <div class="flex items-center justify-between gap-2 py-1">
+                <label class="flex items-center gap-3 cursor-pointer flex-1 min-w-0">
+                  <input type="checkbox" data-action="toggle-packing" data-id="${item.id}" ${item.packed ? 'checked' : ''} class="w-6 h-6 accent-[#3E7043] shrink-0" />
+                  <span class="text-sm font-bold leading-snug ${item.packed ? 'line-through text-[#57544E] opacity-60' : 'text-[#1A1A18]'}">${esc(item.name)}</span>
+                </label>
+                <button type="button" data-action="delete-packing" data-id="${item.id}" class="shrink-0 px-2.5 py-1 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑</button>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      `).join('')}
+    </div>
+
+    <!-- Add Custom Packing Item -->
+    <form id="addPackingForm" class="ios-card p-4 space-y-2.5">
+      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 自由新增攜帶物品</div>
+      <div class="grid grid-cols-3 gap-2">
+        <input name="name" type="text" placeholder="例：暖暖包、老花眼鏡" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
+        <select name="category" class="px-2 py-2 ios-input text-xs font-bold">
+          <option>冬季衣物與雨具</option>
+          <option>證件與金錢</option>
+          <option>網路與 3C</option>
+          <option>藥品與小物</option>
+          <option>其他</option>
+        </select>
+      </div>
+      <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">✅ 加入行李清單</button>
+    </form>
+  `;
+
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+
+  box.querySelectorAll('[data-action="packing-filter"]').forEach((btn) => {
+    btn.onclick = () => {
+      packingFilter = btn.dataset.filter;
+      openPackingModal();
+    };
+  });
+
+  document.getElementById('resetPackingBtn').onclick = () => {
+    trip.packingList.forEach((i) => { i.packed = false; });
+    persist();
+    openPackingModal();
+    showToast('已重置所有行李勾選狀態');
+  };
+
+  box.querySelectorAll('[data-action="toggle-packing"]').forEach((chk) => {
+    chk.onchange = () => {
+      const item = trip.packingList.find((i) => i.id === chk.dataset.id);
+      if (item) item.packed = chk.checked;
+      persist();
+      openPackingModal();
+    };
+  });
+
+  box.querySelectorAll('[data-action="delete-packing"]').forEach((btn) => {
+    btn.onclick = () => {
+      trip.packingList = trip.packingList.filter((i) => i.id !== btn.dataset.id);
+      persist();
+      openPackingModal();
+      showToast('已刪除該行李項目');
+    };
+  });
+
+  document.getElementById('addPackingForm').onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const name = (fd.get('name') || '').trim();
+    if (!name) return;
+    trip.packingList.push({
+      id: 'pk-' + Date.now(),
+      category: fd.get('category') || '其他',
+      name,
+      packed: false
+    });
+    persist();
+    openPackingModal();
+    showToast(`✅ 已加入行李清單：${name}`);
+  };
+}
+
 // --- Main Render & Event Binding ---
 function render() {
   applyFontPreference();
@@ -2044,6 +2388,8 @@ document.getElementById('openTripManagerBtn').onclick = openTripManagerModal;
 document.getElementById('openCollabBtn').onclick = openCollabModal;
 document.getElementById('openPhraseBtn').onclick = () => openPhraseModal(null);
 document.getElementById('openTicketsBtn').onclick = openTicketsModal;
+document.getElementById('openEmergencyBtn').onclick = () => openEmergencyModal(null);
+document.getElementById('openPackingBtn').onclick = openPackingModal;
 
 document.getElementById('fontSizeToggleBtn').onclick = () => {
   ui.isXLargeFont = !ui.isXLargeFont;

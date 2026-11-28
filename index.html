@@ -44,19 +44,33 @@
       </button>
 
       <!-- Quick Pill Controls -->
-      <div class="grid grid-cols-2 gap-1.5">
-        <button id="fontSizeToggleBtn" type="button" aria-pressed="false" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18] text-sm font-bold shadow-sm active:scale-[0.98] transition">
-          🔍 放大文字
-        </button>
-        <button id="openCollabBtn" type="button" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043] text-sm font-bold shadow-sm active:scale-[0.98] transition">
-          👥 共同編輯
-        </button>
-        <button id="openPhraseBtn" type="button" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-[#FAF2DE] border border-[#C49332]/40 text-[#4A3810] text-sm font-bold shadow-sm active:scale-[0.98] transition">
-          🗣️ 日語溝通卡
-        </button>
-        <button id="openTicketsBtn" type="button" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-[#E6F0E7] border border-[#3E7043]/30 text-[#245937] text-sm font-bold shadow-sm active:scale-[0.98] transition">
-          🎟️ 常用票券夾
-        </button>
+      <div class="space-y-1.5">
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="fontSizeToggleBtn" type="button" aria-pressed="false" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18] text-sm font-bold shadow-sm active:scale-[0.98] transition">
+            🔍 放大文字
+          </button>
+          <button id="openCollabBtn" type="button" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043] text-sm font-bold shadow-sm active:scale-[0.98] transition">
+            👥 共同編輯
+          </button>
+        </div>
+        <div class="grid grid-cols-4 gap-1.5">
+          <button id="openPhraseBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#FAF2DE] border border-[#C49332]/40 text-[#4A3810] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
+            <span class="text-base leading-none mb-0.5">🗣️</span>
+            <span>日語卡</span>
+          </button>
+          <button id="openTicketsBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#E6F0E7] border border-[#3E7043]/30 text-[#245937] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
+            <span class="text-base leading-none mb-0.5">🎟️</span>
+            <span>票券夾</span>
+          </button>
+          <button id="openEmergencyBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#FBEAE8] border border-[#9E2E22]/30 text-[#9E2E22] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
+            <span class="text-base leading-none mb-0.5">🚕</span>
+            <span>回飯店</span>
+          </button>
+          <button id="openPackingBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-white border border-[rgba(26,26,24,0.14)] text-[#245937] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
+            <span class="text-base leading-none mb-0.5">🧳</span>
+            <span>行李單</span>
+          </button>
+        </div>
       </div>
     </header>
 

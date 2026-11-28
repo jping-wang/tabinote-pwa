@@ -112,6 +112,25 @@ export const JAPAN_PHRASE_CARDS = [
   { id: 'ph-12', category: '緊急求助', zh: '我和家人走散了', jp: '家族とはぐれました', kana: 'かぞくと はぐれました' }
 ];
 
+export function createDefaultWinterPackingList() {
+  return [
+    { id: 'pk-1', category: '證件與金錢', name: '護照（確認效期滿 6 個月）', packed: false },
+    { id: 'pk-2', category: '證件與金錢', name: 'Visit Japan Web 入境 QR Code 截圖', packed: false },
+    { id: 'pk-3', category: '證件與金錢', name: '日幣現金＆信用卡（開通海外刷卡）', packed: false },
+    { id: 'pk-4', category: '證件與金錢', name: 'Suica / ICOCA 交通卡', packed: false },
+    { id: 'pk-5', category: '網路與 3C', name: '日本網卡／eSIM 設定資訊', packed: false },
+    { id: 'pk-6', category: '網路與 3C', name: '行動電源（放隨身行李，不可託運）', packed: false },
+    { id: 'pk-7', category: '網路與 3C', name: '手機充電線＆充電器', packed: false },
+    { id: 'pk-8', category: '冬季衣物與雨具', name: '發熱衣＆保暖長袖', packed: false },
+    { id: 'pk-9', category: '冬季衣物與雨具', name: '防風羽絨外套', packed: false },
+    { id: 'pk-10', category: '冬季衣物與雨具', name: '手套、圍巾＆毛帽', packed: false },
+    { id: 'pk-11', category: '冬季衣物與雨具', name: '輕量摺疊傘', packed: false },
+    { id: 'pk-12', category: '藥品與小物', name: '個人常備藥（處方藥／感冒／腸胃）', packed: false },
+    { id: 'pk-13', category: '藥品與小物', name: '護唇膏＆乳液（日本冬季乾燥）', packed: false },
+    { id: 'pk-14', category: '藥品與小物', name: '折疊環保購物袋', packed: false }
+  ];
+}
+
 export function getAllCitiesMap(customCities = {}) {
   return { ...JAPAN_CITIES, ...customCities };
 }
@@ -179,7 +198,15 @@ export function createNewTrip({ title, startDate, endDate, budgetJpy = 150000, d
     expenses: [],
     tickets: [
       { id: 'tk-vjw', title: 'Visit Japan Web 入境 QR Code', category: '入境通關', note: '過海關與領行李申報時出示', image: '' }
-    ]
+    ],
+    hotels: [
+      { id: 'ht-default', name: '住宿飯店（請編輯）', jpName: '新宿プリンスホテル', address: '東京都新宿区歌舞伎町1-30-1', phone: '03-3205-1111', dates: formatShortRange(startDate, endDate) }
+    ],
+    emergencyInfo: {
+      familyContact: '',
+      insuranceNote: ''
+    },
+    packingList: createDefaultWinterPackingList()
   };
 }
 
@@ -281,7 +308,16 @@ export function createDefaultJapanWinterTrip() {
     tickets: [
       { id: 'tk-1', title: 'Visit Japan Web 入境 QR Code', category: '入境通關', note: '抵達日本過海關時直接點開放大出示', image: '' },
       { id: 'tk-2', title: '日本 eSIM / 網卡設定說明', category: '網路通訊', note: '下飛機連機場 Wi-Fi 啟用', image: '' }
-    ]
+    ],
+    hotels: [
+      { id: 'ht-1', name: '新宿王子大飯店', jpName: '新宿プリンスホテル', address: '東京都新宿区歌舞伎町1-30-1', phone: '03-3205-1111', dates: '12/15–12/21' },
+      { id: 'ht-2', name: '京阪京都格蘭德飯店', jpName: 'ホテル京阪 京都グランデ', address: '京都市南区東九条西山王町31', phone: '075-671-8909', dates: '12/21–12/25' }
+    ],
+    emergencyInfo: {
+      familyContact: '',
+      insuranceNote: ''
+    },
+    packingList: createDefaultWinterPackingList()
   };
 }
 
@@ -310,6 +346,17 @@ export function normalizeWorkspaceState(raw) {
         t.tickets = [
           { id: 'tk-vjw', title: 'Visit Japan Web 入境 QR Code', category: '入境通關', note: '過海關與領行李申報時出示', image: '' }
         ];
+      }
+      if (!Array.isArray(t.hotels)) {
+        t.hotels = [
+          { id: 'ht-1', name: '新宿王子大飯店', jpName: '新宿プリンスホテル', address: '東京都新宿区歌舞伎町1-30-1', phone: '03-3205-1111', dates: '12/15–12/21' }
+        ];
+      }
+      if (!t.emergencyInfo || typeof t.emergencyInfo !== 'object') {
+        t.emergencyInfo = { familyContact: '', insuranceNote: '' };
+      }
+      if (!Array.isArray(t.packingList)) {
+        t.packingList = createDefaultWinterPackingList();
       }
     });
     if (!raw.trips.some((t) => t.id === raw.activeTripId)) {
