@@ -14,7 +14,7 @@ import { CollabEngine, calculateSplitSettlements } from './collab.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v14';
+const APP_VERSION = 'v15';
 
 // --- App UI State ---
 const ui = {
