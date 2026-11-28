@@ -14,7 +14,7 @@ import { CollabEngine, calculateSplitSettlements } from './collab.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v15';
+const APP_VERSION = 'v16';
 
 // --- App UI State ---
 const ui = {
@@ -440,8 +440,12 @@ function renderItinerary() {
 
     <!-- Itinerary Header & Two Big Add Buttons (Spot vs Flight) -->
     <div class="pt-1 space-y-2.5">
-      <div class="flex items-center justify-between px-1">
-        <h2 class="text-base font-extrabold text-[var(--t-ink)]">📍 ${day.date} 行程清單（${day.items.length} 項）</h2>
+      <div class="flex items-center justify-between gap-2 px-1 flex-wrap">
+        <h2 class="text-base font-extrabold text-[var(--t-ink)]">📍 ${day.date} 行程（${day.items.filter((i) => i.done).length}/${day.items.length} 完成）</h2>
+        <div class="flex items-center gap-1.5">
+          ${day.items.length > 1 ? `<button type="button" data-action="sort-day-time" class="text-xs font-bold px-2.5 py-1 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]">↕ 依時間排序</button>` : ''}
+          <button type="button" data-action="copy-text-itinerary" class="text-xs font-bold px-2.5 py-1 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">📋 複製貼 LINE</button>
+        </div>
       </div>
 
       <div class="grid grid-cols-2 gap-2">
@@ -598,14 +602,17 @@ function renderItinerary() {
           const statusUrl = `https://www.google.com/search?q=${encodeURIComponent(flightNo + ' 航班動態')}`;
           const airportNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${fl.depAirport || ''} ${fl.depTerminal || ''}`)}&travelmode=transit`;
           return `
-            <article class="ios-card overflow-hidden border border-[var(--t-sep)]">
+            <article class="ios-card overflow-hidden border border-[var(--t-sep)] ${item.done ? 'opacity-65' : ''}">
               <div class="bg-[var(--t-deep)] text-white px-4 py-2.5 flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 font-extrabold text-sm">
                   <span>✈️</span>
                   <span class="font-mono text-base">${esc(fl.flightNo || '航班')}</span>
                   <span>${esc(fl.airline || '')}</span>
                 </div>
-                ${fl.bookingRef ? `<span class="text-xs font-mono font-bold px-2.5 py-0.5 rounded-full bg-white/20">代號 ${esc(fl.bookingRef)}</span>` : ''}
+                <div class="flex items-center gap-1.5">
+                  ${fl.bookingRef ? `<span class="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-white/20">代號 ${esc(fl.bookingRef)}</span>` : ''}
+                  <button type="button" data-action="toggle-spot-done" data-id="${item.id}" class="text-xs font-bold px-2.5 py-0.5 rounded-full ${item.done ? 'bg-white text-[#1A1A18]' : 'bg-white/20 text-white'}">${item.done ? '✓ 已搭機' : '☐ 標記完成'}</button>
+                </div>
               </div>
 
               <div class="p-4 space-y-3">
@@ -652,9 +659,10 @@ function renderItinerary() {
                   <a href="${airportNavUrl}" target="_blank" rel="noopener" class="py-3 px-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold text-center">🧭 導航去機場</a>
                 </div>
 
-                <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-[var(--t-sep)]">
-                  <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▲ 往前移</button>
-                  <button data-action="move-spot" data-idx="${idx}" data-dir="1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▼ 往後移</button>
+                <div class="grid grid-cols-4 gap-1.5 pt-2.5 border-t border-[var(--t-sep)]">
+                  <button data-action="edit-item" data-type="flight" data-id="${item.id}" class="py-2 rounded-xl bg-[var(--t-tint)] text-xs font-bold text-[var(--t-tint-text)]">✎ 編輯</button>
+                  <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▲ 上移</button>
+                  <button data-action="move-spot" data-idx="${idx}" data-dir="1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▼ 下移</button>
                   <button data-action="delete-spot" data-id="${item.id}" class="py-2 rounded-xl bg-[var(--t-danger-bg)] text-xs font-bold text-[var(--t-danger)]">🗑 刪除</button>
                 </div>
               </div>
@@ -668,14 +676,19 @@ function renderItinerary() {
           : '';
 
         return `
-          <article class="ios-card p-4 space-y-3">
+          <article class="ios-card p-4 space-y-3 ${item.done ? 'opacity-65' : ''}">
             <div class="space-y-1">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-mono text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${esc(item.time)}</span>
-                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">${esc(item.category)}</span>
-                ${item.mapsUrl ? `<span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">已綁定地圖</span>` : ''}
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-mono text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${esc(item.time)}</span>
+                  <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">${esc(item.category)}</span>
+                  ${item.mapsUrl ? `<span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">已綁定地圖</span>` : ''}
+                </div>
+                <button type="button" data-action="toggle-spot-done" data-id="${item.id}" class="shrink-0 text-xs font-extrabold px-2.5 py-1 rounded-full border transition ${
+                  item.done ? 'bg-[var(--t-primary)] text-white border-[var(--t-primary)]' : 'bg-[var(--t-bg)] text-[var(--t-muted)] border-[var(--t-sep)]'
+                }">${item.done ? '✅ 已去過' : '☐ 未造訪'}</button>
               </div>
-              <h3 class="text-lg font-extrabold text-[var(--t-ink)] leading-snug pt-0.5">${esc(item.title)}</h3>
+              <h3 class="text-lg font-extrabold text-[var(--t-ink)] leading-snug pt-0.5 ${item.done ? 'line-through' : ''}">${esc(item.title)}</h3>
             </div>
 
             <div class="text-sm font-semibold text-[var(--t-muted)]">🚆 交通：${esc(item.transport || '步行前往')}</div>
@@ -711,9 +724,10 @@ function renderItinerary() {
             </div>
             ${extraNav}
 
-            <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-[var(--t-sep)]">
-              <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▲ 往前移</button>
-              <button data-action="move-spot" data-idx="${idx}" data-dir="1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▼ 往後移</button>
+            <div class="grid grid-cols-4 gap-1.5 pt-2.5 border-t border-[var(--t-sep)]">
+              <button data-action="edit-item" data-type="spot" data-id="${item.id}" class="py-2 rounded-xl bg-[var(--t-tint)] text-xs font-bold text-[var(--t-tint-text)]">✎ 編輯</button>
+              <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▲ 上移</button>
+              <button data-action="move-spot" data-idx="${idx}" data-dir="1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▼ 下移</button>
               <button data-action="delete-spot" data-id="${item.id}" class="py-2 rounded-xl bg-[var(--t-danger-bg)] text-xs font-bold text-[var(--t-danger)]">🗑 刪除</button>
             </div>
           </article>`;
@@ -853,13 +867,14 @@ function renderShopping() {
               <a href="${p1.buildUrl(kw)}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] text-xs font-bold text-center truncate px-2">🔍 ${esc(p1.name)} ↗</a>
             </div>
 
-            <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center justify-between gap-1.5">
               ${item.bought && !item.transferred ? `
                 <button data-action="transfer-expense" data-id="${item.id}" class="flex-1 py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">💰 已買到！轉入記帳</button>
               ` : item.transferred ? `
-                <span class="text-sm text-[var(--t-tint-text)] font-extrabold">✅ 已轉入旅遊記帳</span>
-              ` : `<span class="text-xs text-[var(--t-muted)]">買到後請打勾左上方方框</span>`}
-              <button data-action="delete-shopping" data-id="${item.id}" class="px-3 py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑 刪除</button>
+                <span class="text-sm text-[var(--t-tint-text)] font-extrabold">✅ 已轉入記帳</span>
+              ` : `<span class="text-xs text-[var(--t-muted)]">買到後請打勾左上方框</span>`}
+              <button data-action="edit-item" data-type="shopping" data-id="${item.id}" class="px-2.5 py-2 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-bold">✎ 編輯</button>
+              <button data-action="delete-shopping" data-id="${item.id}" class="px-2.5 py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑</button>
             </div>
           </div>`;
       }).join('')}
@@ -971,6 +986,33 @@ function renderExpenses() {
         <div class="h-full rounded-full ${totalAmt > (trip.budgetJpy || 0) ? 'bg-[var(--t-danger)]' : 'bg-[var(--t-primary)]'}" style="width:${budgetPct}%"></div>
       </div>
 
+      ${(() => {
+        if (totalAmt <= 0) return '';
+        const byCat = {};
+        trip.expenses.forEach((e) => {
+          const cat = e.category || '其他';
+          byCat[cat] = (byCat[cat] || 0) + (Number(e.amountJpy) || 0);
+        });
+        const sorted = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+        return `
+          <div class="pt-3 border-t border-[var(--t-sep)] space-y-2">
+            <div class="text-sm font-extrabold text-[var(--t-ink)]">📊 各分類花費統計</div>
+            ${sorted.map(([cat, amt]) => {
+              const pct = Math.round((amt / totalAmt) * 100);
+              return `
+                <div class="space-y-1">
+                  <div class="flex justify-between text-xs font-bold">
+                    <span class="text-[var(--t-ink)]">${esc(cat)}</span>
+                    <span class="font-mono text-[var(--t-muted)]">${esc(cur.symbol)}${fmt(amt)}（台幣$${fmt(toTwd(amt))}）· ${pct}%</span>
+                  </div>
+                  <div class="h-2 rounded-full bg-[var(--t-bg)] overflow-hidden">
+                    <div class="h-full rounded-full bg-[var(--t-primary)]" style="width:${pct}%"></div>
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>`;
+      })()}
+
       ${transfers.length > 0 ? `
         <div class="pt-3 border-t border-[var(--t-sep)] space-y-2">
           <div class="text-sm font-extrabold text-[var(--t-ink)]">🤝 旅伴分帳結算建議</div>
@@ -985,7 +1027,10 @@ function renderExpenses() {
     </section>
 
     <div class="space-y-2.5">
-      <div class="px-1 text-base font-extrabold text-[var(--t-ink)]">🧾 消費明細（${trip.expenses.length} 筆）</div>
+      <div class="flex items-center justify-between gap-2 px-1">
+        <span class="text-base font-extrabold text-[var(--t-ink)]">🧾 消費明細（${trip.expenses.length} 筆）</span>
+        ${trip.expenses.length > 0 ? `<button type="button" data-action="export-expenses-csv" class="text-xs font-extrabold px-3 py-1.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">📊 匯出 Excel (CSV)</button>` : ''}
+      </div>
       ${trip.expenses.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-semibold text-[var(--t-muted)]">尚無花費紀錄。</div>` : ''}
       ${trip.expenses.slice().reverse().map((e) => `
         <div class="ios-card p-3.5 flex items-center justify-between gap-2">
@@ -995,11 +1040,12 @@ function renderExpenses() {
               ${esc(e.date)} · ${esc(e.category)} · ${esc(e.payment)} · ${esc(e.paidBy || '我')}先付
             </div>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-1.5 shrink-0">
             <div class="text-right font-mono">
               <div class="text-sm font-extrabold text-[var(--t-ink)]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
               <div class="text-xs font-bold text-[var(--t-muted)]">台幣$${fmt(toTwd(e.amountJpy))}</div>
             </div>
+            <button data-action="edit-item" data-type="expense" data-id="${e.id}" class="px-2.5 py-2 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-bold">✎</button>
             <button data-action="delete-expense" data-id="${e.id}" class="px-2.5 py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑</button>
           </div>
         </div>
@@ -1207,6 +1253,15 @@ function renderTrips() {
       <button type="submit" class="w-full py-3.5 rounded-2xl kyoto-btn-deep text-base font-extrabold shadow-sm">✨ 建立並切換到新旅程</button>
     </form>
 
+    <!-- Quick Share & Export Card -->
+    <section class="ios-card p-4 space-y-2.5">
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">📤 行程與帳目快速匯出</div>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" data-action="copy-text-itinerary" class="py-3 px-3 rounded-2xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold">📋 複製文字行程貼 LINE</button>
+        <button type="button" data-action="export-expenses-csv" class="py-3 px-3 rounded-2xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] text-xs font-extrabold">📊 匯出記帳 Excel (CSV)</button>
+      </div>
+    </section>
+
     <!-- PWA Version & Manual Update Check (for iPhone Home Screen App) -->
     <section class="ios-card p-4 flex items-center justify-between gap-3">
       <div class="min-w-0">
@@ -1350,7 +1405,7 @@ function openCollabModal() {
 
     <div class="ios-card p-4 space-y-2.5">
       <div class="text-sm font-extrabold text-[var(--t-ink)]">2. 一鍵分享給家人（免帳號）</div>
-      <p class="text-xs text-[var(--t-muted)] leading-relaxed">點「複製分享連結」貼到 LINE 家庭群組，家人點開即可同步全部旅程與記帳。</p>
+      <p class="text-xs text-[var(--t-muted)] leading-relaxed">點「複製連結」貼到 LINE 家庭群組（為避免連結過長被截斷，連結僅同步文字行程與記帳；含照片請用「匯出備份」或下方雲端同步）。</p>
       <div class="grid grid-cols-2 gap-2">
         <button id="copyShareLinkBtn" class="py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">📋 複製連結</button>
         <button id="exportJsonBtn" class="py-3 rounded-2xl bg-[var(--t-bg)] text-[var(--t-ink)] text-sm font-bold">⬇ 匯出備份</button>
@@ -1399,10 +1454,13 @@ function openCollabModal() {
   };
 
   document.getElementById('copyShareLinkBtn').onclick = async () => {
-    const url = collab.createShareUrl(workspace);
+    const { url, strippedCount } = collab.createShareUrl(workspace);
+    const tip = strippedCount > 0
+      ? `已複製精簡分享連結！（已略過 ${strippedCount} 張照片以免 LINE 截斷）`
+      : '已複製分享連結！可直接貼到 LINE 群組';
     try {
       await navigator.clipboard.writeText(url);
-      showToast('已複製分享連結！可貼到 LINE 群組');
+      showToast(tip);
     } catch (_) {
       prompt('請複製以下分享連結：', url);
     }
@@ -1777,7 +1835,10 @@ function openEmergencyModal(taxiHotelId = null) {
                 <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">📍 ${esc(ht.address)}</div>
                 ${ht.phone ? `<div class="text-xs font-mono font-bold text-[var(--t-muted)] mt-0.5">📞 ${esc(ht.phone)}</div>` : ''}
               </div>
-              <button type="button" data-action="delete-hotel" data-id="${ht.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑</button>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" data-action="edit-hotel" data-id="${ht.id}" class="px-2.5 py-1.5 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-bold">✎</button>
+                <button type="button" data-action="delete-hotel" data-id="${ht.id}" class="px-2.5 py-1.5 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑</button>
+              </div>
             </div>
             <div class="grid grid-cols-2 gap-2 pt-1">
               <button type="button" data-action="show-taxi-card" data-id="${ht.id}" class="py-2.5 px-3 rounded-xl bg-[var(--t-danger)] text-white text-sm font-extrabold">
@@ -1832,6 +1893,10 @@ function openEmergencyModal(taxiHotelId = null) {
 
   box.querySelectorAll('[data-action="show-taxi-card"]').forEach((btn) => {
     btn.onclick = () => openEmergencyModal(btn.dataset.id);
+  });
+
+  box.querySelectorAll('[data-action="edit-hotel"]').forEach((btn) => {
+    btn.onclick = () => openEditItemModal('hotel', btn.dataset.id);
   });
 
   box.querySelectorAll('[data-action="delete-hotel"]').forEach((btn) => {
@@ -2024,6 +2089,365 @@ function openPackingModal() {
   };
 }
 
+// --- Helpers: Time Sort, Plain-Text LINE Itinerary, Excel CSV Export, Unified Edit Modal ---
+function parseTimeMinutes(timeStr) {
+  const m = String(timeStr || '').match(/(\d{1,2})\s*[:：]\s*(\d{2})/);
+  if (!m) return 99999;
+  return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+}
+
+async function copyPlainTextItinerary() {
+  const trip = getActiveTrip();
+  const profile = getActiveProfile();
+  const lines = [
+    `${profile.flag} ${trip.tripTitle}（${trip.startDate} ～ ${trip.endDate}）`,
+    '========================'
+  ];
+  trip.days.forEach((d) => {
+    const cityNames = (d.cities || []).map((ck) => getCityInfo(ck).name).join('・');
+    lines.push(`\n📅 Day ${d.dayNumber}｜${d.date}(${d.weekday})【${cityNames}】`);
+    if (!d.items || d.items.length === 0) {
+      lines.push('  （尚未安排行程）');
+    } else {
+      d.items.forEach((it) => {
+        if (it.flight) {
+          const fl = it.flight;
+          lines.push(`  ✈️ ${fl.depTime || it.time} ${fl.flightNo} ${fl.airline || ''}（${fl.depAirport} ${fl.depTerminal || ''} → ${fl.arrAirport} ${fl.arrTerminal || ''} ${fl.arrTime || ''}）${fl.bookingRef ? ` [代號:${fl.bookingRef}]` : ''}`);
+        } else {
+          lines.push(`  • ${it.time} ${it.title}（${it.category}${it.transport ? `｜${it.transport}` : ''}）`);
+        }
+        if (it.note) lines.push(`     備註：${it.note}`);
+      });
+    }
+  });
+  const text = lines.join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('📋 已複製整趟文字行程，可直接貼到 LINE 群組！');
+  } catch (_) {
+    prompt('請複製以下行程文字：', text);
+  }
+}
+
+function exportExpensesCsv() {
+  const trip = getActiveTrip();
+  const cur = getCurrency();
+  const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [
+    ['日期', '花費項目', '分類', '付款方式', '墊付人', '分攤對象', `${cur.name}金額(${cur.code})`, '約合台幣(TWD)'].map(csvEsc).join(',')
+  ];
+  trip.expenses.forEach((e) => {
+    const splitNames = (e.splitBetween && e.splitBetween.length > 0 ? e.splitBetween : [e.paidBy || '我']).join('、');
+    rows.push([
+      e.date,
+      e.title,
+      e.category,
+      e.payment,
+      e.paidBy || '我',
+      splitNames,
+      e.amountJpy,
+      toTwd(e.amountJpy)
+    ].map(csvEsc).join(','));
+  });
+  const totalAmt = trip.expenses.reduce((s, e) => s + (Number(e.amountJpy) || 0), 0);
+  rows.push(['合計', '', '', '', '', '', totalAmt, toTwd(totalAmt)].map(csvEsc).join(','));
+
+  // UTF-8 BOM so Microsoft Excel opens Traditional Chinese with zero garbled characters
+  const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `TabiNote-記帳明細-${trip.startDate || 'trip'}.csv`;
+  a.click();
+  showToast('📊 已下載 Excel 記帳報表 (.csv)');
+}
+
+function openEditItemModal(type, id) {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  const trip = getActiveTrip();
+  const profile = getActiveProfile();
+  const cur = getCurrency();
+  const day = trip.days[ui.selectedDayIdx];
+
+  if (type === 'spot') {
+    const item = day.items.find((i) => i.id === id);
+    if (!item) return;
+    box.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-extrabold text-[var(--t-ink)]">✎ 編輯景點／餐廳</h2>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">取消</button>
+      </div>
+      <form id="editRecordForm" class="ios-card p-4 space-y-3">
+        <div class="space-y-1">
+          <label class="block text-sm font-bold text-[var(--t-ink)]">地點名稱</label>
+          <input name="title" type="text" value="${esc(item.title)}" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="space-y-1">
+            <label class="block text-sm font-bold text-[var(--t-ink)]">時間</label>
+            <input name="time" type="text" value="${esc(item.time)}" required class="w-full px-3 py-2.5 ios-input font-mono font-bold" />
+          </div>
+          <div class="space-y-1">
+            <label class="block text-sm font-bold text-[var(--t-ink)]">類別</label>
+            <select name="category" class="w-full px-3 py-2.5 ios-input font-bold">
+              ${['景點', '美食', '購物', '交通', '住宿'].map((c) => `<option ${item.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="space-y-1">
+          <label class="block text-sm font-bold text-[var(--t-ink)]">交通方式</label>
+          <input name="transport" type="text" value="${esc(item.transport || '')}" class="w-full px-3.5 py-2.5 ios-input" />
+        </div>
+        <div class="space-y-1">
+          <label class="block text-sm font-bold text-[var(--t-ink)]">Google 地圖連結（選填）</label>
+          <input name="mapsUrl" type="url" value="${esc(item.mapsUrl || '')}" class="w-full px-3.5 py-2.5 ios-input" />
+        </div>
+        <div class="space-y-1">
+          <label class="block text-sm font-bold text-[var(--t-ink)]">提醒備註</label>
+          <input name="note" type="text" value="${esc(item.note || '')}" class="w-full px-3.5 py-2.5 ios-input" />
+        </div>
+        <button type="submit" class="w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold">✅ 儲存修改</button>
+      </form>
+    `;
+    modal.classList.remove('hidden');
+    document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+    document.getElementById('editRecordForm').onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      item.title = (fd.get('title') || '').trim();
+      item.time = (fd.get('time') || '').trim();
+      item.category = fd.get('category');
+      item.transport = (fd.get('transport') || '').trim();
+      item.mapsUrl = (fd.get('mapsUrl') || '').trim();
+      item.note = (fd.get('note') || '').trim();
+      modal.classList.add('hidden');
+      persist();
+      showToast('✅ 已更新景點資料');
+    };
+    return;
+  }
+
+  if (type === 'flight') {
+    const item = day.items.find((i) => i.id === id);
+    if (!item) return;
+    const fl = item.flight || {};
+    box.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-extrabold text-[var(--t-ink)]">✎ 編輯機場航班</h2>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">取消</button>
+      </div>
+      <form id="editRecordForm" class="ios-card p-4 space-y-3">
+        <div class="grid grid-cols-2 gap-2.5">
+          <input name="flightNo" type="text" value="${esc(fl.flightNo || '')}" placeholder="班機號碼" required class="px-3 py-2.5 ios-input font-mono font-bold uppercase" />
+          <input name="airline" type="text" value="${esc(fl.airline || '')}" placeholder="航空公司" class="px-3 py-2.5 ios-input font-semibold" />
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <input name="depAirport" type="text" value="${esc(fl.depAirport || '')}" placeholder="出發機場" required class="px-2.5 py-2 ios-input text-sm font-bold" />
+          <input name="depTerminal" type="text" value="${esc(fl.depTerminal || '')}" placeholder="出發航廈" class="px-2.5 py-2 ios-input text-sm" />
+          <input name="depTime" type="text" value="${esc(fl.depTime || item.time)}" placeholder="起飛時間" required class="px-2.5 py-2 ios-input font-mono text-sm font-bold" />
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <input name="arrAirport" type="text" value="${esc(fl.arrAirport || '')}" placeholder="抵達機場" required class="px-2.5 py-2 ios-input text-sm font-bold" />
+          <input name="arrTerminal" type="text" value="${esc(fl.arrTerminal || '')}" placeholder="抵達航廈" class="px-2.5 py-2 ios-input text-sm" />
+          <input name="arrTime" type="text" value="${esc(fl.arrTime || '')}" placeholder="抵達時間" required class="px-2.5 py-2 ios-input font-mono text-sm font-bold" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <input name="bookingRef" type="text" value="${esc(fl.bookingRef || '')}" placeholder="訂位代號" class="px-3 py-2 ios-input font-mono font-bold uppercase" />
+          <input name="transport" type="text" value="${esc(item.transport || '')}" placeholder="飛行時間" class="px-3 py-2 ios-input text-sm" />
+        </div>
+        <input name="note" type="text" value="${esc(item.note || '')}" placeholder="報到／行李備註" class="w-full px-3 py-2.5 ios-input text-sm" />
+        <button type="submit" class="w-full py-3.5 rounded-2xl kyoto-btn-deep text-base font-extrabold">✅ 儲存航班修改</button>
+      </form>
+    `;
+    modal.classList.remove('hidden');
+    document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+    document.getElementById('editRecordForm').onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const flightNo = (fd.get('flightNo') || '').trim().toUpperCase();
+      const airline = (fd.get('airline') || '').trim();
+      const depTime = (fd.get('depTime') || '').trim();
+      item.time = depTime || item.time;
+      item.title = `${flightNo} ${airline}`.trim();
+      item.transport = (fd.get('transport') || '').trim();
+      item.note = (fd.get('note') || '').trim();
+      item.flight = {
+        flightNo,
+        airline,
+        depAirport: (fd.get('depAirport') || '').trim(),
+        depTerminal: (fd.get('depTerminal') || '').trim(),
+        depTime,
+        arrAirport: (fd.get('arrAirport') || '').trim(),
+        arrTerminal: (fd.get('arrTerminal') || '').trim(),
+        arrTime: (fd.get('arrTime') || '').trim(),
+        bookingRef: (fd.get('bookingRef') || '').trim().toUpperCase()
+      };
+      modal.classList.add('hidden');
+      persist();
+      showToast('✅ 已更新航班資訊');
+    };
+    return;
+  }
+
+  if (type === 'shopping') {
+    const item = trip.shoppingList.find((i) => i.id === id);
+    if (!item) return;
+    box.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-extrabold text-[var(--t-ink)]">✎ 編輯購買商品</h2>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">取消</button>
+      </div>
+      <form id="editRecordForm" class="ios-card p-4 space-y-3">
+        <div class="space-y-1">
+          <label class="block text-sm font-bold text-[var(--t-ink)]">商品名稱</label>
+          <input name="name" type="text" value="${esc(item.name)}" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="space-y-1">
+            <label class="block text-sm font-bold text-[var(--t-ink)]">預估${esc(cur.name)} (${esc(cur.symbol)})</label>
+            <input name="price" type="number" step="any" value="${item.targetPriceJpy}" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold" />
+          </div>
+          <div class="space-y-1">
+            <label class="block text-sm font-bold text-[var(--t-ink)]">預計店家</label>
+            <input name="store" type="text" value="${esc(item.store || '')}" class="w-full px-3.5 py-2.5 ios-input" />
+          </div>
+        </div>
+        <div class="space-y-1">
+          <label class="block text-sm font-bold text-[var(--t-ink)]">負責人／幫誰買</label>
+          <input name="owner" type="text" value="${esc(item.owner || '')}" class="w-full px-3.5 py-2.5 ios-input" />
+        </div>
+        <button type="submit" class="w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold">✅ 儲存商品修改</button>
+      </form>
+    `;
+    modal.classList.remove('hidden');
+    document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+    document.getElementById('editRecordForm').onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      item.name = (fd.get('name') || '').trim();
+      item.targetPriceJpy = Number(fd.get('price')) || 0;
+      item.store = (fd.get('store') || '').trim();
+      item.owner = (fd.get('owner') || '').trim() || trip.currentUser;
+      modal.classList.add('hidden');
+      persist();
+      showToast('✅ 已更新購物項目');
+    };
+    return;
+  }
+
+  if (type === 'expense') {
+    const exp = trip.expenses.find((e) => e.id === id);
+    if (!exp) return;
+    const splitSet = new Set(exp.splitBetween || [exp.paidBy || '我']);
+    box.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-extrabold text-[var(--t-ink)]">✎ 編輯消費明細</h2>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">取消</button>
+      </div>
+      <form id="editRecordForm" class="ios-card p-4 space-y-3">
+        <div class="grid grid-cols-3 gap-2">
+          <input name="date" type="text" value="${esc(exp.date)}" required class="px-3 py-2.5 ios-input font-mono text-sm font-bold" />
+          <input name="title" type="text" value="${esc(exp.title)}" required class="col-span-2 px-3 py-2.5 ios-input font-semibold" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="space-y-1">
+            <label class="block text-sm font-bold text-[var(--t-ink)]">${esc(cur.name)}金額 (${esc(cur.symbol)})</label>
+            <input name="amountJpy" type="number" step="any" value="${exp.amountJpy}" required class="w-full px-3 py-2.5 ios-input font-mono font-bold" />
+          </div>
+          <div class="space-y-1">
+            <label class="block text-sm font-bold text-[var(--t-ink)]">分類</label>
+            <select name="category" class="w-full px-3 py-2.5 ios-input font-bold">
+              ${['美食', '交通', '購物', '住宿', '門票', '伴手禮'].map((c) => `<option ${exp.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <select name="payment" class="px-3 py-2.5 ios-input font-bold">
+            ${(profile.paymentOptions || ['現金', '信用卡']).map((pm) => `<option ${exp.payment === pm ? 'selected' : ''}>${esc(pm)}</option>`).join('')}
+          </select>
+          <select name="paidBy" class="px-3 py-2.5 ios-input font-bold">
+            ${trip.members.map((m) => `<option value="${esc(m)}" ${m === exp.paidBy ? 'selected' : ''}>${esc(m)}先付</option>`).join('')}
+          </select>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-sm font-bold text-[var(--t-ink)]">
+          <span>分攤對象：</span>
+          ${trip.members.map((m) => `
+            <label class="flex items-center gap-1.5 cursor-pointer bg-[var(--t-bg)] px-3 py-1.5 rounded-full">
+              <input type="checkbox" name="splitBetween" value="${esc(m)}" ${splitSet.has(m) ? 'checked' : ''} class="w-5 h-5 accent-[var(--t-primary)]" />
+              <span>${esc(m)}</span>
+            </label>
+          `).join('')}
+        </div>
+        <button type="submit" class="w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold">✅ 儲存記帳修改</button>
+      </form>
+    `;
+    modal.classList.remove('hidden');
+    document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+    document.getElementById('editRecordForm').onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const splitBetween = fd.getAll('splitBetween');
+      const paidBy = fd.get('paidBy') || trip.currentUser;
+      exp.date = (fd.get('date') || '').trim();
+      exp.title = (fd.get('title') || '').trim();
+      exp.amountJpy = Number(fd.get('amountJpy')) || 0;
+      exp.category = fd.get('category');
+      exp.payment = fd.get('payment');
+      exp.paidBy = paidBy;
+      exp.splitBetween = splitBetween.length > 0 ? splitBetween : [paidBy];
+      modal.classList.add('hidden');
+      persist();
+      showToast('✅ 已更新消費紀錄');
+    };
+    return;
+  }
+
+  if (type === 'hotel') {
+    const ht = (trip.hotels || []).find((h) => h.id === id);
+    if (!ht) return;
+    box.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-extrabold text-[var(--t-ink)]">✎ 編輯住宿飯店</h2>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">返回</button>
+      </div>
+      <form id="editRecordForm" class="ios-card p-4 space-y-2.5">
+        <div class="grid grid-cols-2 gap-2">
+          <input name="name" type="text" value="${esc(ht.name)}" placeholder="中文名稱" required class="px-3 py-2 ios-input text-sm font-semibold" />
+          <input name="dates" type="text" value="${esc(ht.dates || '')}" placeholder="入住日期" class="px-3 py-2 ios-input text-sm" />
+        </div>
+        <input name="jpName" type="text" value="${esc(ht.jpName || '')}" placeholder="當地語言／英文飯店名稱" class="w-full px-3 py-2 ios-input text-sm" />
+        <input name="address" type="text" value="${esc(ht.address)}" placeholder="當地完整地址" required class="w-full px-3 py-2 ios-input text-sm" />
+        <input name="phone" type="tel" value="${esc(ht.phone || '')}" placeholder="飯店電話" class="w-full px-3 py-2 ios-input text-sm font-mono" />
+        <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">✅ 儲存飯店資料</button>
+      </form>
+    `;
+    modal.classList.remove('hidden');
+    document.getElementById('closeModalBtn').onclick = () => openEmergencyModal(null);
+    modal.onclick = (e) => { if (e.target === modal) openEmergencyModal(null); };
+    document.getElementById('editRecordForm').onsubmit = (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      ht.name = (fd.get('name') || '').trim();
+      ht.dates = (fd.get('dates') || '').trim();
+      ht.jpName = (fd.get('jpName') || '').trim();
+      ht.address = (fd.get('address') || '').trim();
+      ht.phone = (fd.get('phone') || '').trim();
+      persist();
+      openEmergencyModal(null);
+      showToast('✅ 已更新飯店資料');
+    };
+  }
+}
+
 // --- Main Render & Event Binding ---
 function render() {
   applyFontPreference();
@@ -2173,6 +2597,38 @@ function bindDynamicEvents() {
       setTimeout(() => window.location.reload(), 400);
     };
   }
+
+  // Universal Edit, Time-Sort, Visited Toggle, LINE Text Copy & CSV Export handlers
+  main.querySelectorAll('[data-action="edit-item"]').forEach((btn) => {
+    btn.onclick = () => openEditItemModal(btn.dataset.type, btn.dataset.id);
+  });
+
+  main.querySelectorAll('[data-action="toggle-spot-done"]').forEach((btn) => {
+    btn.onclick = () => {
+      const day = trip.days[ui.selectedDayIdx];
+      const item = day.items.find((i) => i.id === btn.dataset.id);
+      if (!item) return;
+      item.done = !item.done;
+      persist();
+    };
+  });
+
+  main.querySelectorAll('[data-action="sort-day-time"]').forEach((btn) => {
+    btn.onclick = () => {
+      const day = trip.days[ui.selectedDayIdx];
+      day.items.sort((a, b) => parseTimeMinutes(a.time) - parseTimeMinutes(b.time));
+      persist();
+      showToast('↕ 已依時間順序重新排列當日行程');
+    };
+  });
+
+  main.querySelectorAll('[data-action="copy-text-itinerary"]').forEach((btn) => {
+    btn.onclick = copyPlainTextItinerary;
+  });
+
+  main.querySelectorAll('[data-action="export-expenses-csv"]').forEach((btn) => {
+    btn.onclick = exportExpensesCsv;
+  });
 
   main.querySelectorAll('[data-action="open-trip-manager"]').forEach((btn) => {
     btn.onclick = openTripManagerModal;

@@ -74,9 +74,31 @@ export class CollabEngine {
   }
 
   createShareUrl(state) {
-    const json = JSON.stringify(state);
+    // Strip heavy base64 photos & ticket screenshots so LINE share links stay compact and never truncate
+    let strippedCount = 0;
+    const lite = JSON.parse(JSON.stringify(state));
+    (lite.trips || []).forEach((t) => {
+      (t.days || []).forEach((d) => {
+        (d.items || []).forEach((item) => {
+          if (Array.isArray(item.photos) && item.photos.length > 0) {
+            strippedCount += item.photos.length;
+            item.photos = [];
+          }
+        });
+      });
+      (t.tickets || []).forEach((tk) => {
+        if (tk.image) {
+          strippedCount += 1;
+          tk.image = '';
+        }
+      });
+    });
+    const json = JSON.stringify(lite);
     const b64 = btoa(unescape(encodeURIComponent(json)));
-    return `${window.location.origin}${window.location.pathname}#sync=${b64}`;
+    return {
+      url: `${window.location.origin}${window.location.pathname}#sync=${b64}`,
+      strippedCount
+    };
   }
 
   exportJsonString(state) {
