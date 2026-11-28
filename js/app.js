@@ -1,16 +1,14 @@
 import {
-  PRICE_SEARCH_PLATFORMS,
-  ZH_TO_JP_KEYWORDS,
-  NEARBY_PRESETS,
-  JAPAN_PHRASE_CARDS,
-  createDefaultWinterPackingList,
-  getAllCitiesMap,
+  COUNTRY_PROFILES,
+  getCountryProfile,
+  createPackingListForTrip,
+  getCitiesForCountry,
   formatShortRange,
   generateDaysForRange,
   createNewTrip,
   createInitialWorkspaceState
 } from './data.js';
-import { fetchCityWeather, geocodeJapanCity, fetchLiveJpyToTwdRate } from './api.js';
+import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd } from './api.js';
 import { CollabEngine, calculateSplitSettlements } from './collab.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
@@ -44,18 +42,35 @@ const collab = new CollabEngine(createInitialWorkspaceState, (incomingState, not
 const loaded = collab.loadState();
 workspace = loaded.state;
 
-// --- Active Trip & City Helpers ---
+// --- Active Trip, Country & Currency Helpers ---
 function getActiveTrip() {
   return workspace.trips.find((t) => t.id === workspace.activeTripId) || workspace.trips[0];
 }
 
+function getActiveProfile() {
+  const trip = getActiveTrip();
+  return getCountryProfile(trip.countryCode || 'JP');
+}
+
+function getCurrency() {
+  const trip = getActiveTrip();
+  const profile = getActiveProfile();
+  return {
+    code: trip.currencyCode || profile.currencyCode,
+    symbol: trip.currencySymbol || profile.currencySymbol,
+    name: trip.currencyName || profile.currencyName
+  };
+}
+
 function getAllCities() {
-  return getAllCitiesMap(workspace.customCities);
+  const trip = getActiveTrip();
+  return getCitiesForCountry(trip.countryCode || 'JP', workspace.customCities);
 }
 
 function getCityInfo(cityKey) {
   const all = getAllCities();
-  return all[cityKey] || { name: cityKey, lat: 35.6762, lng: 139.6503, query: cityKey };
+  const profile = getActiveProfile();
+  return all[cityKey] || { name: cityKey, lat: 35.6762, lng: 139.6503, query: `${cityKey} ${profile.mapQuery}`.trim() };
 }
 
 function clampSelectedDay() {
@@ -65,12 +80,42 @@ function clampSelectedDay() {
 
 // --- Utilities ---
 const fmt = (n) => Number(n || 0).toLocaleString('zh-TW');
-const jpyToTwd = (jpy) => Math.round((Number(jpy) || 0) * getActiveTrip().exchangeRate);
+const toTwd = (amt) => Math.round((Number(amt) || 0) * getActiveTrip().exchangeRate);
 const esc = (str) => String(str ?? '')
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
+
+// Compute Local Time vs Taiwan Time string for the header
+function updateHeaderClock() {
+  const el = document.getElementById('headerTimeStrip');
+  if (!el) return;
+  const trip = getActiveTrip();
+  const profile = getActiveProfile();
+  const day = trip.days[ui.selectedDayIdx];
+  const primaryKey = day?.cities?.[0];
+  const weatherTz = primaryKey ? ui.weatherByCity[`${profile.code}_${primaryKey}`]?.timezone : null;
+  const customTz = primaryKey ? workspace.customCities?.[primaryKey]?.timezone : null;
+  const tz = weatherTz || customTz || profile.timezone || 'Asia/Tokyo';
+
+  try {
+    const now = new Date();
+    const fmtTime = (zone) => new Intl.DateTimeFormat('zh-TW', {
+      timeZone: zone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(now);
+    const localStr = fmtTime(tz);
+    const twStr = fmtTime('Asia/Taipei');
+    el.textContent = localStr === twStr
+      ? `🕒 當地 ${localStr}（同台灣）`
+      : `🕒 當地 ${localStr}｜台 ${twStr}`;
+  } catch (_) {
+    el.textContent = '';
+  }
+}
 
 function applyFontPreference() {
   document.documentElement.classList.toggle('font-xlarge', ui.isXLargeFont);
@@ -132,7 +177,7 @@ function openPhotoLightbox(photoDataUrl, caption) {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-base font-extrabold text-[#1A1A18] truncate">🖼️ ${esc(caption || '景點照片')}</h2>
+      <h2 class="text-base font-extrabold text-[#1A1A18] truncate">🖼️ ${esc(caption || '檢視照片')}</h2>
       <button id="closeModalBtn" class="shrink-0 text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">關閉</button>
     </div>
     <div class="ios-card p-2 overflow-hidden">
@@ -152,15 +197,16 @@ function showToast(msg) {
   window._tnToast = setTimeout(() => el.classList.add('hidden'), 2800);
 }
 
-function resolveJapaneseQuery(input) {
+function resolveLocalKeyword(input) {
   const trimmed = (input || '').trim();
-  if (!trimmed) return { display: '', jp: '' };
-  const hit = ZH_TO_JP_KEYWORDS.find(
+  if (!trimmed) return { display: '', local: '' };
+  const profile = getActiveProfile();
+  const hit = (profile.quickKeywords || []).find(
     (k) => trimmed.toLowerCase().includes(k.zh.toLowerCase()) || k.zh.toLowerCase().includes(trimmed.toLowerCase())
   );
   return {
     display: trimmed,
-    jp: hit ? hit.jp : trimmed,
+    local: hit ? hit.local : trimmed,
     matchedPreset: hit || null
   };
 }
@@ -177,6 +223,7 @@ function extractPlaceNameFromGoogleMapsUrl(url) {
 }
 
 function buildSpotNavUrl(item, primaryCityName) {
+  const profile = getActiveProfile();
   if (item.mapsUrl && /^https?:\/\//i.test(item.mapsUrl)) {
     const extracted = extractPlaceNameFromGoogleMapsUrl(item.mapsUrl);
     if (extracted) {
@@ -184,19 +231,25 @@ function buildSpotNavUrl(item, primaryCityName) {
     }
     return item.mapsUrl;
   }
-  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${item.title} ${primaryCityName} Japan`)}&travelmode=transit`;
+  const dest = `${item.title} ${primaryCityName} ${profile.mapQuery}`.trim();
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=transit`;
 }
 
 function buildSpotViewUrl(item, primaryCityName) {
+  const profile = getActiveProfile();
   if (item.mapsUrl && /^https?:\/\//i.test(item.mapsUrl)) return item.mapsUrl;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${item.title} ${primaryCityName} Japan`)}`;
+  const q = `${item.title} ${primaryCityName} ${profile.mapQuery}`.trim();
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 }
 
 function buildDayGoogleMapsRouteUrl(day) {
-  const primaryCity = getCityInfo(day.cities[0] || 'tokyo');
-  const places = day.items.map((i) => `${i.title} ${primaryCity.query} Japan`);
+  const profile = getActiveProfile();
+  const firstCityKey = day.cities?.[0] || Object.keys(profile.cities)[0] || 'tokyo';
+  const primaryCity = getCityInfo(firstCityKey);
+  const suffix = `${primaryCity.query} ${profile.mapQuery}`.trim();
+  const places = day.items.map((i) => `${i.title} ${suffix}`.trim());
   if (places.length === 0) {
-    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(primaryCity.query + ' Japan')}`;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(suffix || primaryCity.name)}`;
   }
   if (places.length === 1) {
     return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(places[0])}&travelmode=transit`;
@@ -209,27 +262,36 @@ function buildDayGoogleMapsRouteUrl(day) {
 
 async function ensureWeatherForSelectedDay() {
   const trip = getActiveTrip();
+  const profile = getActiveProfile();
   const day = trip.days[ui.selectedDayIdx];
   if (!day) return;
-  const missingKeys = (day.cities || ['tokyo']).filter((k) => !ui.weatherByCity[k]);
-  if (missingKeys.length === 0) return;
+  const fallbackCity = Object.keys(profile.cities)[0] || 'tokyo';
+  const keys = (day.cities && day.cities.length > 0 ? day.cities : [fallbackCity]);
+  const missingKeys = keys.filter((k) => !ui.weatherByCity[`${profile.code}_${k}`]);
+  if (missingKeys.length === 0) {
+    updateHeaderClock();
+    return;
+  }
 
   await Promise.all(
     missingKeys.map(async (key) => {
-      ui.weatherByCity[key] = await fetchCityWeather(key, workspace.customCities);
+      ui.weatherByCity[`${profile.code}_${key}`] = await fetchCityWeather(key, workspace.customCities, profile.code);
     })
   );
+  updateHeaderClock();
   if (ui.activeTab === 'itinerary') render();
 }
 
-// --- Renderers (iOS HIG + Senior-Friendly Large Clarity) ---
+// --- Renderers (Kyoto Washi iOS HIG + Multi-Country) ---
 function renderItinerary() {
   const trip = getActiveTrip();
+  const profile = getActiveProfile();
   const day = trip.days[ui.selectedDayIdx];
-  const dayCityKeys = day.cities && day.cities.length > 0 ? day.cities : ['tokyo'];
+  const fallbackCity = Object.keys(profile.cities)[0] || 'tokyo';
+  const dayCityKeys = day.cities && day.cities.length > 0 ? day.cities : [fallbackCity];
   const primaryCity = getCityInfo(dayCityKeys[0]);
   const routeUrl = buildDayGoogleMapsRouteUrl(day);
-  const googleMapsSearchInCity = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(primaryCity.name + ' 景點 餐廳')}`;
+  const googleMapsSearchInCity = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${primaryCity.name} 景點 餐廳`)}`;
 
   return `
     <!-- Step 1: Day Picker -->
@@ -252,7 +314,7 @@ function renderItinerary() {
       </div>
     </section>
 
-    <!-- Multi-City Selector Card (Kyoto Washi Card) -->
+    <!-- Multi-City Selector Card -->
     <section class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div class="text-base font-extrabold text-[#1A1A18]">🏙️ 當日停留城市（可多選）</div>
@@ -277,11 +339,24 @@ function renderItinerary() {
       </a>
     </section>
 
+    <!-- Country Practical Tips Strip (Voltage, Tipping, Local Advice) -->
+    <details class="ios-card px-4 py-3 text-sm">
+      <summary class="font-extrabold text-[#245937] cursor-pointer list-none flex items-center justify-between">
+        <span>${profile.flag} ${esc(profile.name)}旅遊須知（電壓／小費／提醒）</span>
+        <span class="text-xs text-[#57544E]">展開 ⌄</span>
+      </summary>
+      <div class="mt-2.5 pt-2.5 border-t border-[rgba(26,26,24,0.08)] space-y-1.5 text-xs text-[#1A1A18] leading-relaxed">
+        <div><strong>🔌 插座電壓：</strong>${esc(profile.travelTips.voltage)}</div>
+        <div><strong>💵 小費文化：</strong>${esc(profile.travelTips.tipping)}</div>
+        <div><strong>💡 在地提醒：</strong>${esc(profile.travelTips.localTip)}</div>
+      </div>
+    </details>
+
     <!-- Multi-City Live Weather & Outfit Cards -->
     <section class="space-y-2.5">
       ${dayCityKeys.map((ck) => {
         const info = getCityInfo(ck);
-        const w = ui.weatherByCity[ck];
+        const w = ui.weatherByCity[`${profile.code}_${ck}`];
         if (!w) {
           return `<div class="ios-card p-4 text-sm font-semibold text-[#57544E]">⏳ 正在取得「${esc(info.name)}」即時天氣...</div>`;
         }
@@ -335,7 +410,7 @@ function renderItinerary() {
         <div class="grid grid-cols-2 gap-2.5">
           <div class="space-y-1">
             <label class="block text-sm font-bold text-[#1A1A18]">班機號碼（必填）</label>
-            <input name="flightNo" type="text" placeholder="例：BR198 / JX800" required class="w-full px-3 py-2.5 ios-input font-mono font-bold uppercase" />
+            <input name="flightNo" type="text" placeholder="例：BR198 / CI160" required class="w-full px-3 py-2.5 ios-input font-mono font-bold uppercase" />
           </div>
           <div class="space-y-1">
             <label class="block text-sm font-bold text-[#1A1A18]">航空公司</label>
@@ -358,7 +433,7 @@ function renderItinerary() {
         <div class="p-3 rounded-2xl bg-[#ECE8E0] space-y-2.5">
           <div class="text-xs font-extrabold text-[#57544E]">🛬 抵達機場資訊</div>
           <div class="grid grid-cols-2 gap-2">
-            <input name="arrAirport" type="text" value="NRT 東京成田" placeholder="抵達機場" required class="px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] text-sm font-bold text-[#1A1A18]" />
+            <input name="arrAirport" type="text" value="${esc(profile.defaultArrAirport)}" placeholder="抵達機場" required class="px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] text-sm font-bold text-[#1A1A18]" />
             <input name="arrTerminal" type="text" value="第 1 航廈" placeholder="抵達航廈" class="px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] text-sm font-semibold text-[#1A1A18]" />
           </div>
           <div class="flex items-center gap-2">
@@ -405,7 +480,7 @@ function renderItinerary() {
 
         <div class="space-y-1">
           <label class="block text-sm font-bold text-[#1A1A18]">🏷️ 地點名稱（必填）</label>
-          <input id="spotTitleInput" name="title" type="text" placeholder="例如：淺草寺、晴空塔、一蘭拉麵" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
+          <input id="spotTitleInput" name="title" type="text" placeholder="輸入景點、餐廳或商店街名稱" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
@@ -423,7 +498,7 @@ function renderItinerary() {
 
         <div class="space-y-1">
           <label class="block text-sm font-bold text-[#1A1A18]">🚆 交通方式</label>
-          <input name="transport" type="text" value="電車或步行" class="w-full px-3.5 py-2.5 ios-input" />
+          <input name="transport" type="text" value="大眾運輸或步行" class="w-full px-3.5 py-2.5 ios-input" />
         </div>
 
         <div class="space-y-1">
@@ -459,7 +534,7 @@ function renderItinerary() {
     <div class="space-y-3">
       ${day.items.length === 0 ? `
         <div class="ios-card p-6 text-center text-sm font-semibold text-[#57544E]">
-          這一天還沒有安排景點，請點上方「➕ 新增景點／餐廳」加入！
+          這一天還沒有安排景點，請點上方「➕ 新增景點／餐廳」或「✈️ 新增機場航班」加入！
         </div>
       ` : day.items.map((item, idx) => {
         if (item.category === '航班' || item.flight) {
@@ -498,7 +573,6 @@ function renderItinerary() {
 
                 ${item.note ? `<div class="text-sm text-[#4A3810] bg-[#FAF2DE] px-3 py-2 rounded-xl">📝 提醒：${esc(item.note)}</div>` : ''}
 
-                <!-- Boarding pass / e-ticket photos -->
                 <div class="space-y-2">
                   ${Array.isArray(item.photos) && item.photos.length > 0 ? `
                     <div class="flex gap-2.5 overflow-x-auto hide-scrollbar py-1">
@@ -534,6 +608,10 @@ function renderItinerary() {
 
         const navUrl = buildSpotNavUrl(item, primaryCity.name);
         const viewUrl = buildSpotViewUrl(item, primaryCity.name);
+        const extraNav = profile.extraNavEngine
+          ? `<a href="${profile.extraNavEngine.buildUrl(`${item.title} ${primaryCity.name}`)}" target="_blank" rel="noopener" class="flex items-center justify-center py-2.5 px-3 rounded-2xl bg-[#E6F0E7] text-[#245937] text-sm font-extrabold">🗺️ 用 ${esc(profile.extraNavEngine.name)} 找路 ↗</a>`
+          : '';
+
         return `
           <article class="ios-card p-4 space-y-3">
             <div class="space-y-1">
@@ -548,7 +626,6 @@ function renderItinerary() {
             <div class="text-sm font-semibold text-[#57544E]">🚆 交通：${esc(item.transport || '步行前往')}</div>
             ${item.note ? `<div class="text-sm text-[#4A3810] bg-[#FAF2DE] px-3 py-2 rounded-xl">📝 備註：${esc(item.note)}</div>` : ''}
 
-            <!-- Spot Photos Gallery + Add Photo Button -->
             <div class="space-y-2">
               ${Array.isArray(item.photos) && item.photos.length > 0 ? `
                 <div class="flex gap-2.5 overflow-x-auto hide-scrollbar py-1">
@@ -577,6 +654,7 @@ function renderItinerary() {
                 📍 看位置
               </a>
             </div>
+            ${extraNav}
 
             <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-[rgba(26,26,24,0.08)]">
               <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[#ECE8E0] text-xs font-bold text-[#57544E]">▲ 往前移</button>
@@ -591,28 +669,31 @@ function renderItinerary() {
 
 function renderShopping() {
   const trip = getActiveTrip();
-  const resolved = resolveJapaneseQuery(ui.priceKeyword);
+  const profile = getActiveProfile();
+  const cur = getCurrency();
+  const resolved = resolveLocalKeyword(ui.priceKeyword);
+  const taxFreeThreshold = profile.taxFreeThreshold || 0;
   const taxFreePending = trip.shoppingList
     .filter((i) => i.taxFree && !i.bought)
     .reduce((sum, i) => sum + (Number(i.targetPriceJpy) || 0), 0);
-  const taxFreePct = Math.min(100, Math.round((taxFreePending / 5000) * 100));
+  const taxFreePct = taxFreeThreshold > 0 ? Math.min(100, Math.round((taxFreePending / taxFreeThreshold) * 100)) : 0;
 
   return `
     <section class="ios-card p-4 space-y-3">
       <div>
-        <h2 class="text-base font-extrabold text-[#1A1A18]">🔍 日本商品售價搜尋（比價轉導）</h2>
-        <p class="text-sm text-[#57544E] mt-0.5">輸入商品名稱，直接前往日本網站確認當地售價</p>
+        <h2 class="text-base font-extrabold text-[#1A1A18]">🔍 ${esc(profile.name)}商品售價搜尋（比價轉導）</h2>
+        <p class="text-sm text-[#57544E] mt-0.5">輸入商品名稱，直接前往當地比價網站確認售價</p>
       </div>
 
       <div class="flex gap-2">
-        <input id="priceKeywordInput" type="text" value="${esc(ui.priceKeyword)}" placeholder="輸入商品，例如：合利他命" class="flex-1 px-3.5 py-2.5 ios-input font-semibold" />
+        <input id="priceKeywordInput" type="text" value="${esc(ui.priceKeyword)}" placeholder="輸入商品名稱" class="flex-1 px-3.5 py-2.5 ios-input font-semibold" />
         ${ui.priceKeyword ? `<button data-action="clear-keyword" class="px-3.5 rounded-2xl bg-[#ECE8E0] text-[#57544E] text-sm font-bold">清除</button>` : ''}
       </div>
 
       <div class="space-y-1.5">
-        <div class="text-xs font-bold text-[#57544E]">👉 熱門必買快速點選：</div>
+        <div class="text-xs font-bold text-[#57544E]">👉 ${esc(profile.name)}熱門必買快速點選：</div>
         <div class="flex flex-wrap gap-2">
-          ${ZH_TO_JP_KEYWORDS.slice(0, 6).map((k) => {
+          ${(profile.quickKeywords || []).slice(0, 6).map((k) => {
             const isPicked = ui.priceKeyword.trim() === k.zh;
             return `
             <button data-action="pick-keyword" data-kw="${esc(k.zh)}" class="text-sm px-3 py-1.5 rounded-full font-bold transition ${
@@ -627,16 +708,16 @@ function renderShopping() {
       ${resolved.display ? `
         <div class="p-3.5 rounded-2xl bg-[#ECE8E0] space-y-2.5">
           <div class="text-sm">
-            <span class="text-[#57544E] font-semibold">日文關鍵字：</span>
-            <span class="font-extrabold text-[#245937]">${esc(resolved.jp)}</span>
+            <span class="text-[#57544E] font-semibold">搜尋關鍵字：</span>
+            <span class="font-extrabold text-[#245937]">${esc(resolved.local)}</span>
           </div>
           <button data-action="quick-add-from-search" class="w-full py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">
             ➕ 把「${esc(resolved.display)}」加入購買清單
           </button>
 
           <div class="space-y-2">
-            ${PRICE_SEARCH_PLATFORMS.map((p) => `
-              <a href="${p.buildUrl(resolved.jp)}" target="_blank" rel="noopener" class="flex items-center justify-between p-3 rounded-2xl bg-white border border-[rgba(26,26,24,0.08)] transition">
+            ${profile.pricePlatforms.map((p) => `
+              <a href="${p.buildUrl(resolved.local)}" target="_blank" rel="noopener" class="flex items-center justify-between p-3 rounded-2xl bg-white border border-[rgba(26,26,24,0.08)] transition">
                 <div>
                   <div class="text-sm font-extrabold text-[#1A1A18]">${esc(p.name)}</div>
                   <div class="text-xs text-[#57544E] mt-0.5">${esc(p.desc)}</div>
@@ -649,18 +730,20 @@ function renderShopping() {
       ` : ''}
     </section>
 
-    <!-- Tax Free Meter -->
-    <section class="ios-card p-4 space-y-2">
-      <div class="flex justify-between items-center text-sm font-bold">
-        <span class="text-[#1A1A18]">🏷️ 免稅門檻試算（滿 ¥5,000）</span>
-        <span class="font-mono ${taxFreePending >= 5000 ? 'text-[#245937]' : 'text-[#57544E]'}">
-          ${taxFreePending >= 5000 ? `已達標 ¥${fmt(taxFreePending)}` : `差 ¥${fmt(5000 - taxFreePending)}`}
-        </span>
-      </div>
-      <div class="h-3 rounded-full bg-[#ECE8E0] overflow-hidden">
-        <div class="h-full rounded-full ${taxFreePending >= 5000 ? 'bg-[#3E7043]' : 'bg-[#C49332]'}" style="width:${taxFreePct}%"></div>
-      </div>
-    </section>
+    <!-- Tax Free Meter (shown when country supports tourist tax refund) -->
+    ${taxFreeThreshold > 0 ? `
+      <section class="ios-card p-4 space-y-2">
+        <div class="flex justify-between items-center text-sm font-bold">
+          <span class="text-[#1A1A18]">🏷️ 免稅／退稅門檻試算（滿 ${cur.symbol}${fmt(taxFreeThreshold)}）</span>
+          <span class="font-mono ${taxFreePending >= taxFreeThreshold ? 'text-[#245937]' : 'text-[#57544E]'}">
+            ${taxFreePending >= taxFreeThreshold ? `已達標 ${cur.symbol}${fmt(taxFreePending)}` : `差 ${cur.symbol}${fmt(taxFreeThreshold - taxFreePending)}`}
+          </span>
+        </div>
+        <div class="h-3 rounded-full bg-[#ECE8E0] overflow-hidden">
+          <div class="h-full rounded-full ${taxFreePending >= taxFreeThreshold ? 'bg-[#3E7043]' : 'bg-[#C49332]'}" style="width:${taxFreePct}%"></div>
+        </div>
+      </section>
+    ` : ''}
 
     <div class="space-y-2.5">
       <div class="px-1 text-base font-extrabold text-[#1A1A18]">🛍️ 購買清單（共 ${trip.shoppingList.length} 項）</div>
@@ -675,16 +758,16 @@ function renderShopping() {
       <form id="addShoppingForm" class="ios-card p-4 space-y-3">
         <div class="space-y-1">
           <label class="block text-sm font-bold text-[#1A1A18]">商品名稱（可註明幫誰買）</label>
-          <input name="name" type="text" placeholder="例如：合利他命（幫阿姨買）" required class="w-full px-3.5 py-2.5 ios-input" />
+          <input name="name" type="text" placeholder="輸入商品名稱" required class="w-full px-3.5 py-2.5 ios-input" />
         </div>
         <div class="grid grid-cols-2 gap-2.5">
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">預估日幣 ¥</label>
-            <input name="price" type="number" placeholder="5980" required class="w-full px-3.5 py-2.5 ios-input font-mono" />
+            <label class="block text-sm font-bold text-[#1A1A18]">預估${esc(cur.name)} (${esc(cur.symbol)})</label>
+            <input name="price" type="number" step="any" placeholder="100" required class="w-full px-3.5 py-2.5 ios-input font-mono" />
           </div>
           <div class="space-y-1">
             <label class="block text-sm font-bold text-[#1A1A18]">預計店家</label>
-            <input name="store" type="text" placeholder="大國藥妝" class="w-full px-3.5 py-2.5 ios-input" />
+            <input name="store" type="text" placeholder="當地藥妝／超市" class="w-full px-3.5 py-2.5 ios-input" />
           </div>
         </div>
         <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-primary text-base font-extrabold">✅ 加入清單</button>
@@ -694,9 +777,9 @@ function renderShopping() {
     <div class="space-y-3">
       ${trip.shoppingList.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-semibold text-[#57544E]">目前沒有待買商品，可透過上方搜尋或手動新增。</div>` : ''}
       ${trip.shoppingList.map((item) => {
-        const kw = item.jpKeyword || resolveJapaneseQuery(item.name).jp;
-        const kakakuUrl = PRICE_SEARCH_PLATFORMS[0].buildUrl(kw);
-        const amazonUrl = PRICE_SEARCH_PLATFORMS[1].buildUrl(kw);
+        const kw = item.jpKeyword || resolveLocalKeyword(item.name).local;
+        const p0 = profile.pricePlatforms[0];
+        const p1 = profile.pricePlatforms[1] || profile.pricePlatforms[0];
         return `
           <div class="ios-card p-4 space-y-3">
             <label class="flex items-start gap-3 cursor-pointer">
@@ -704,15 +787,15 @@ function renderShopping() {
               <div class="${item.bought ? 'line-through opacity-55' : ''} flex-1">
                 <div class="text-base font-extrabold text-[#1A1A18]">${esc(item.name)}</div>
                 <div class="text-sm font-semibold text-[#57544E] font-mono mt-0.5">
-                  約 ¥${fmt(item.targetPriceJpy)}（台幣約 $${fmt(jpyToTwd(item.targetPriceJpy))}）
+                  約 ${esc(cur.symbol)}${fmt(item.targetPriceJpy)}（台幣約 $${fmt(toTwd(item.targetPriceJpy))}）
                 </div>
-                <div class="text-xs text-[#57544E] mt-0.5">店家：${esc(item.store || '日本通路')} · 負責人：${esc(item.owner || '共同')}</div>
+                <div class="text-xs text-[#57544E] mt-0.5">店家：${esc(item.store || '當地通路')} · 負責人：${esc(item.owner || '共同')}</div>
               </div>
             </label>
 
             <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[rgba(26,26,24,0.08)]">
-              <a href="${kakakuUrl}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[#E6F0E7] text-[#245937] text-xs font-bold text-center">🔍 価格.com ↗</a>
-              <a href="${amazonUrl}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[#FAF2DE] text-[#5A4110] text-xs font-bold text-center">🔍 Amazon JP ↗</a>
+              <a href="${p0.buildUrl(kw)}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[#E6F0E7] text-[#245937] text-xs font-bold text-center truncate px-2">🔍 ${esc(p0.name)} ↗</a>
+              <a href="${p1.buildUrl(kw)}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[#FAF2DE] text-[#5A4110] text-xs font-bold text-center truncate px-2">🔍 ${esc(p1.name)} ↗</a>
             </div>
 
             <div class="flex items-center justify-between gap-2">
@@ -731,38 +814,49 @@ function renderShopping() {
 
 function renderExpenses() {
   const trip = getActiveTrip();
-  const totalJpy = trip.expenses.reduce((s, e) => s + (Number(e.amountJpy) || 0), 0);
-  const budgetPct = Math.min(100, Math.round((totalJpy / (trip.budgetJpy || 1)) * 100));
+  const profile = getActiveProfile();
+  const cur = getCurrency();
+  const totalAmt = trip.expenses.reduce((s, e) => s + (Number(e.amountJpy) || 0), 0);
+  const budgetPct = Math.min(100, Math.round((totalAmt / (trip.budgetJpy || 1)) * 100));
   const { transfers } = calculateSplitSettlements(trip.expenses, trip.members);
+  const defAmt = profile.defaultConvAmount || 100;
+  const tfRate = profile.taxFreeRate || 0;
+  const tfCalc = tfRate > 0 ? Math.round(defAmt / (1 + tfRate / 100)) : 0;
 
   return `
-    <!-- Kyoto Currency Converter Card -->
+    <!-- Multi-Currency Converter Card -->
     <section class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-base font-extrabold text-[#1A1A18]">💱 台日匯率計算機</h2>
+        <h2 class="text-base font-extrabold text-[#1A1A18]">💱 ${esc(cur.name)} ⇄ 台幣匯率計算</h2>
         <button data-action="refresh-rate" class="text-xs px-3 py-1.5 rounded-full bg-[#E6F0E7] text-[#245937] font-bold">
-          ↻ 更新最新匯率
+          ↻ 更新即時匯率
         </button>
       </div>
 
       <div class="flex items-center justify-between text-sm text-[#57544E] bg-[#ECE8E0] px-3.5 py-2.5 rounded-2xl">
-        <span class="font-bold text-[#1A1A18]">1 日幣 = 台幣</span>
-        <input id="rateInput" type="number" step="0.001" value="${trip.exchangeRate}" class="w-24 px-2.5 py-1 rounded-xl bg-white border border-[rgba(26,26,24,0.14)] text-[#1A1A18] font-mono font-extrabold text-right" />
+        <span class="font-bold text-[#1A1A18]">1 ${esc(cur.code)} = 台幣</span>
+        <input id="rateInput" type="number" step="0.0001" value="${trip.exchangeRate}" class="w-24 px-2.5 py-1 rounded-xl bg-white border border-[rgba(26,26,24,0.14)] text-[#1A1A18] font-mono font-extrabold text-right" />
       </div>
 
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="block text-sm font-bold text-[#57544E] mb-1">💴 日幣 (¥)</label>
-          <input id="convJpy" type="number" value="5000" class="w-full px-3.5 py-3 ios-input font-mono text-lg font-extrabold" />
+          <label class="block text-sm font-bold text-[#57544E] mb-1">${profile.flag} ${esc(cur.name)} (${esc(cur.symbol)})</label>
+          <input id="convLocal" type="number" step="any" value="${defAmt}" class="w-full px-3.5 py-3 ios-input font-mono text-lg font-extrabold" />
         </div>
         <div>
           <label class="block text-sm font-bold text-[#245937] mb-1">🇹🇼 台幣 ($)</label>
-          <input id="convTwd" type="number" value="${jpyToTwd(5000)}" class="w-full px-3.5 py-3 rounded-[14px] border-[1.5px] border-[#3E7043]/30 bg-[#E6F0E7] text-[#245937] font-mono text-lg font-extrabold focus:outline-none focus:border-[#3E7043]" />
+          <input id="convTwd" type="number" step="any" value="${toTwd(defAmt)}" class="w-full px-3.5 py-3 rounded-[14px] border-[1.5px] border-[#3E7043]/30 bg-[#E6F0E7] text-[#245937] font-mono text-lg font-extrabold focus:outline-none focus:border-[#3E7043]" />
         </div>
       </div>
-      <div id="taxFreeCalcText" class="text-sm font-bold text-[#4A3810] font-mono bg-[#FAF2DE] px-3.5 py-2 rounded-xl">
-        免稅 10% 參考價：¥4,545 ≈ 台幣 $${fmt(jpyToTwd(4545))}
-      </div>
+      ${tfRate > 0 ? `
+        <div id="taxFreeCalcText" class="text-sm font-bold text-[#4A3810] font-mono bg-[#FAF2DE] px-3.5 py-2 rounded-xl">
+          退稅約 ${tfRate}% 參考價：${esc(cur.symbol)}${fmt(tfCalc)} ≈ 台幣 $${fmt(toTwd(tfCalc))}
+        </div>
+      ` : `
+        <div id="taxFreeCalcText" class="text-xs font-bold text-[#4A3810] bg-[#FAF2DE] px-3.5 py-2 rounded-xl">
+          💡 提醒：${esc(profile.travelTips.tipping)}
+        </div>
+      `}
     </section>
 
     <!-- Add Expense Form -->
@@ -770,12 +864,12 @@ function renderExpenses() {
       <div class="text-base font-extrabold text-[#1A1A18]">➕ 記一筆花費</div>
       <div class="space-y-1">
         <label class="block text-sm font-bold text-[#1A1A18]">花費項目</label>
-        <input name="title" type="text" placeholder="例如：一蘭拉麵、地鐵票、伴手禮" required class="w-full px-3.5 py-2.5 ios-input" />
+        <input name="title" type="text" placeholder="例如：午餐、交通票、伴手禮" required class="w-full px-3.5 py-2.5 ios-input" />
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">日幣金額 (¥)</label>
-          <input name="amountJpy" type="number" placeholder="1500" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold" />
+          <label class="block text-sm font-bold text-[#1A1A18]">${esc(cur.name)}金額 (${esc(cur.symbol)})</label>
+          <input name="amountJpy" type="number" step="any" placeholder="輸入金額" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold" />
         </div>
         <div class="space-y-1">
           <label class="block text-sm font-bold text-[#1A1A18]">分類</label>
@@ -788,7 +882,7 @@ function renderExpenses() {
         <div class="space-y-1">
           <label class="block text-sm font-bold text-[#1A1A18]">付款方式</label>
           <select name="payment" class="w-full px-3 py-2.5 ios-input font-bold">
-            <option>現金</option><option>信用卡</option><option>Suica 西瓜卡</option>
+            ${(profile.paymentOptions || ['現金', '信用卡']).map((pm) => `<option>${esc(pm)}</option>`).join('')}
           </select>
         </div>
         <div class="space-y-1">
@@ -813,13 +907,13 @@ function renderExpenses() {
     <!-- Budget & Split Settlement -->
     <section class="ios-card p-4 space-y-3">
       <div class="space-y-1">
-        <div class="text-sm font-bold text-[#57544E]">本趟累計總花費（預算 ¥${fmt(trip.budgetJpy)}）</div>
+        <div class="text-sm font-bold text-[#57544E]">本趟累計總花費（預算 ${esc(cur.symbol)}${fmt(trip.budgetJpy)}）</div>
         <div class="text-xl font-extrabold font-mono text-[#1A1A18]">
-          ¥${fmt(totalJpy)} <span class="text-base text-[#3E7043]">（台幣 $${fmt(jpyToTwd(totalJpy))}）</span>
+          ${esc(cur.symbol)}${fmt(totalAmt)} <span class="text-base text-[#3E7043]">（台幣 $${fmt(toTwd(totalAmt))}）</span>
         </div>
       </div>
       <div class="h-3 rounded-full bg-[#ECE8E0] overflow-hidden">
-        <div class="h-full rounded-full ${totalJpy > (trip.budgetJpy || 0) ? 'bg-[#9E2E22]' : 'bg-[#3E7043]'}" style="width:${budgetPct}%"></div>
+        <div class="h-full rounded-full ${totalAmt > (trip.budgetJpy || 0) ? 'bg-[#9E2E22]' : 'bg-[#3E7043]'}" style="width:${budgetPct}%"></div>
       </div>
 
       ${transfers.length > 0 ? `
@@ -828,7 +922,7 @@ function renderExpenses() {
           ${transfers.map((t) => `
             <div class="flex justify-between items-center text-sm font-bold bg-[#FAF2DE] text-[#4A3810] px-3.5 py-2.5 rounded-xl">
               <span>${esc(t.from)} ➜ 給 ${esc(t.to)}</span>
-              <span class="font-mono text-[#245937]">¥${fmt(t.amountJpy)} (台幣$${fmt(jpyToTwd(t.amountJpy))})</span>
+              <span class="font-mono text-[#245937]">${esc(cur.symbol)}${fmt(t.amountJpy)} (台幣$${fmt(toTwd(t.amountJpy))})</span>
             </div>
           `).join('')}
         </div>
@@ -848,8 +942,8 @@ function renderExpenses() {
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <div class="text-right font-mono">
-              <div class="text-sm font-extrabold text-[#1A1A18]">¥${fmt(e.amountJpy)}</div>
-              <div class="text-xs font-bold text-[#57544E]">台幣$${fmt(jpyToTwd(e.amountJpy))}</div>
+              <div class="text-sm font-extrabold text-[#1A1A18]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
+              <div class="text-xs font-bold text-[#57544E]">台幣$${fmt(toTwd(e.amountJpy))}</div>
             </div>
             <button data-action="delete-expense" data-id="${e.id}" class="px-2.5 py-2 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑</button>
           </div>
@@ -861,24 +955,24 @@ function renderExpenses() {
 
 function renderNearby() {
   const trip = getActiveTrip();
+  const profile = getActiveProfile();
   const day = trip.days[ui.selectedDayIdx];
-  const dayCities = day.cities && day.cities.length > 0 ? day.cities : ['tokyo'];
+  const fallbackCity = Object.keys(profile.cities)[0] || 'tokyo';
+  const dayCities = day.cities && day.cities.length > 0 ? day.cities : [fallbackCity];
   const activeCityKey = dayCities.includes(ui.selectedNearbyCityKey) ? ui.selectedNearbyCityKey : dayCities[0];
   const cityInfo = getCityInfo(activeCityKey);
 
-  const cityList = NEARBY_PRESETS[activeCityKey] || NEARBY_PRESETS.tokyo;
+  const cityList = profile.nearbyPresets?.[activeCityKey] || Object.values(profile.nearbyPresets || {})[0] || [];
   const filtered = cityList.filter((p) => {
     if (ui.nearbyFilter !== '全部' && p.type !== ui.nearbyFilter) return false;
     if (ui.nearbyOpenOnly && !p.openNow) return false;
     return true;
   });
 
-  const quickMaps = [
-    { label: '🍜 找附近拉麵餐廳', q: `拉麵 餐廳 ${cityInfo.name}` },
-    { label: '💊 找附近藥妝店', q: `藥妝店 ${cityInfo.name}` },
-    { label: '☕ 找附近咖啡休息', q: `咖啡廳 ${cityInfo.name}` },
-    { label: '🏪 找附近便利商店', q: `便利商店 ${cityInfo.name}` }
-  ];
+  const quickMaps = (profile.nearbyQuickSearches || []).map((m) => ({
+    label: m.label,
+    q: `${m.q} ${cityInfo.name} ${profile.mapQuery}`.trim()
+  }));
 
   return `
     ${dayCities.length > 1 ? `
@@ -905,60 +999,72 @@ function renderNearby() {
       </div>
     </section>
 
-    <div class="space-y-2">
-      <div class="flex items-center justify-between px-1">
-        <span class="text-base font-extrabold text-[#1A1A18]">⭐ 精選推薦地點</span>
-        <label class="flex items-center gap-2 text-sm font-bold text-[#1A1A18] cursor-pointer bg-white px-3 py-1.5 rounded-full border border-[rgba(26,26,24,0.10)]">
-          <input id="openOnlyCheckbox" type="checkbox" ${ui.nearbyOpenOnly ? 'checked' : ''} class="w-5 h-5 accent-[#3E7043]" />
-          只看營業中
-        </label>
+    ${cityList.length > 0 ? `
+      <div class="space-y-2">
+        <div class="flex items-center justify-between px-1">
+          <span class="text-base font-extrabold text-[#1A1A18]">⭐ 精選推薦地點</span>
+          <label class="flex items-center gap-2 text-sm font-bold text-[#1A1A18] cursor-pointer bg-white px-3 py-1.5 rounded-full border border-[rgba(26,26,24,0.10)]">
+            <input id="openOnlyCheckbox" type="checkbox" ${ui.nearbyOpenOnly ? 'checked' : ''} class="w-5 h-5 accent-[#3E7043]" />
+            只看營業中
+          </label>
+        </div>
+        <div class="flex gap-2 overflow-x-auto hide-scrollbar">
+          ${['全部', '餐廳', '咖啡', '藥妝', '景點'].map((cat) => `
+            <button data-action="nearby-filter" data-cat="${cat}" class="shrink-0 px-4 py-2 rounded-full text-sm font-bold transition ${
+              ui.nearbyFilter === cat ? 'bg-[#3E7043] text-white' : 'bg-white border border-[rgba(26,26,24,0.10)] text-[#1A1A18]'
+            }">${cat}</button>
+          `).join('')}
+        </div>
       </div>
-      <div class="flex gap-2 overflow-x-auto hide-scrollbar">
-        ${['全部', '餐廳', '咖啡', '藥妝', '景點'].map((cat) => `
-          <button data-action="nearby-filter" data-cat="${cat}" class="shrink-0 px-4 py-2 rounded-full text-sm font-bold transition ${
-            ui.nearbyFilter === cat ? 'bg-[#3E7043] text-white' : 'bg-white border border-[rgba(26,26,24,0.10)] text-[#1A1A18]'
-          }">${cat}</button>
-        `).join('')}
-      </div>
-    </div>
 
-    <div class="space-y-3">
-      ${filtered.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-bold text-[#57544E]">沒有符合條件的地點，可取消「只看營業中」勾選。</div>` : ''}
-      ${filtered.map((p) => {
-        const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${p.name} ${cityInfo.name} Japan`)}&travelmode=walking`;
-        return `
-          <div class="ios-card p-4 space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <div class="text-base font-extrabold text-[#1A1A18]">${esc(p.name)}</div>
-                <div class="text-sm font-semibold text-[#57544E] mt-1">⭐ ${p.rating} 分 · 🚶 走路約 ${p.walkMin} 分鐘（${p.distance}）</div>
-                <div class="text-xs font-semibold text-[#57544E] mt-0.5">消費參考：${esc(p.price)} · #${esc(p.tag)}</div>
+      <div class="space-y-3">
+        ${filtered.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-bold text-[#57544E]">沒有符合條件的地點，可取消「只看營業中」勾選。</div>` : ''}
+        ${filtered.map((p) => {
+          const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${p.name} ${cityInfo.name} ${profile.mapQuery}`.trim())}&travelmode=walking`;
+          return `
+            <div class="ios-card p-4 space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <div class="text-base font-extrabold text-[#1A1A18]">${esc(p.name)}</div>
+                  <div class="text-sm font-semibold text-[#57544E] mt-1">⭐ ${p.rating} 分 · 🚶 走路約 ${p.walkMin} 分鐘（${p.distance}）</div>
+                  <div class="text-xs font-semibold text-[#57544E] mt-0.5">消費參考：${esc(p.price)} · #${esc(p.tag)}</div>
+                </div>
+                <span class="shrink-0 text-xs font-extrabold px-2.5 py-1 rounded-full ${
+                  p.openNow ? 'bg-[#E6F0E7] text-[#245937]' : 'bg-[#FBEAE8] text-[#9E2E22]'
+                }">${p.openNow ? '營業中' : '已打烊'}</span>
               </div>
-              <span class="shrink-0 text-xs font-extrabold px-2.5 py-1 rounded-full ${
-                p.openNow ? 'bg-[#E6F0E7] text-[#245937]' : 'bg-[#FBEAE8] text-[#9E2E22]'
-              }">${p.openNow ? '營業中' : '已打烊'}</span>
-            </div>
-            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[rgba(26,26,24,0.08)]">
-              <a href="${navUrl}" target="_blank" rel="noopener" class="py-2.5 px-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold text-center">🧭 馬上導航去</a>
-              <button data-action="add-nearby-spot" data-id="${p.id}" data-city="${esc(activeCityKey)}" class="py-2.5 px-3 rounded-2xl bg-[#FAF2DE] text-[#5A4110] text-sm font-extrabold">➕ 加入第 ${day.dayNumber} 天</button>
-            </div>
-          </div>`;
-      }).join('')}
-    </div>
+              <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[rgba(26,26,24,0.08)]">
+                <a href="${navUrl}" target="_blank" rel="noopener" class="py-2.5 px-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold text-center">🧭 馬上導航去</a>
+                <button data-action="add-nearby-spot" data-id="${p.id}" data-city="${esc(activeCityKey)}" class="py-2.5 px-3 rounded-2xl bg-[#FAF2DE] text-[#5A4110] text-sm font-extrabold">➕ 加入第 ${day.dayNumber} 天</button>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+    ` : `
+      <div class="ios-card p-5 text-center text-sm text-[#57544E] font-semibold">
+        這個城市可直接使用上方 Google 地圖快捷鍵搜尋附近高評價餐廳與商店！
+      </div>
+    `}
   `;
 }
 
-// --- iOS Sheet 1: Trip Manager & Edit Date Range ---
+// --- iOS Sheet 1: Multi-Country Trip Manager & Edit Date Range ---
 function openTripManagerModal() {
   const modal = document.getElementById('modalOverlay');
   const box = document.getElementById('modalContent');
   const activeTrip = getActiveTrip();
-  const allCities = getAllCities();
+  const activeProfile = getActiveProfile();
+  const cur = getCurrency();
+
+  const buildCityOptionsHtml = (countryCode) => {
+    const prof = getCountryProfile(countryCode);
+    return Object.entries(prof.cities).map(([k, c]) => `<option value="${k}">${esc(c.name)}</option>`).join('');
+  };
 
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">✈️ 旅程管理與日期設定</h2>
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">✈️ 旅程管理（支援多國）</h2>
       <button id="closeModalBtn" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
     </div>
 
@@ -968,11 +1074,12 @@ function openTripManagerModal() {
       <div class="space-y-2">
         ${workspace.trips.map((t) => {
           const isCur = t.id === workspace.activeTripId;
+          const tp = getCountryProfile(t.countryCode || 'JP');
           return `
             <div class="flex items-center justify-between gap-2 p-3 rounded-2xl ${isCur ? 'bg-[#E6F0E7] border border-[#3E7043]/40' : 'bg-[#ECE8E0]'}">
               <button data-action="switch-trip" data-id="${t.id}" class="text-left flex-1 min-w-0">
-                <div class="text-sm font-extrabold text-[#1A1A18] truncate">${isCur ? '✅ ' : ''}${esc(t.tripTitle)}</div>
-                <div class="text-xs font-semibold text-[#57544E] mt-0.5">${t.startDate} ～ ${t.endDate}（共 ${t.days.length} 天）</div>
+                <div class="text-sm font-extrabold text-[#1A1A18] truncate">${isCur ? '✅ ' : ''}${tp.flag} ${esc(t.tripTitle)}</div>
+                <div class="text-xs font-semibold text-[#57544E] mt-0.5">${t.startDate} ～ ${t.endDate}（共 ${t.days.length} 天 · ${esc(t.currencyCode || tp.currencyCode)}）</div>
               </button>
               ${workspace.trips.length > 1 ? `
                 <button data-action="delete-trip" data-id="${t.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">刪除</button>
@@ -982,9 +1089,9 @@ function openTripManagerModal() {
       </div>
     </section>
 
-    <!-- Edit Current Trip Dates & Title -->
+    <!-- Edit Current Trip Dates, Title & Currency -->
     <form id="editCurrentTripForm" class="ios-card p-4 space-y-3">
-      <div class="text-sm font-extrabold text-[#1A1A18]">✎ 修改目前旅程名稱與日期區間</div>
+      <div class="text-sm font-extrabold text-[#1A1A18]">✎ 修改目前旅程設定（${activeProfile.flag} ${esc(activeProfile.name)}）</div>
       <div class="space-y-1">
         <label class="block text-xs font-bold text-[#57544E]">旅程名稱</label>
         <input name="title" type="text" value="${esc(activeTrip.tripTitle)}" required class="w-full px-3 py-2 ios-input font-semibold" />
@@ -999,17 +1106,29 @@ function openTripManagerModal() {
           <input name="endDate" type="date" value="${activeTrip.endDate}" required class="w-full px-2.5 py-2 ios-input font-mono text-sm" />
         </div>
       </div>
-      <div class="space-y-1">
-        <label class="block text-xs font-bold text-[#57544E]">總預算（日幣 ¥）</label>
-        <input name="budgetJpy" type="number" value="${activeTrip.budgetJpy}" required class="w-full px-3 py-2 ios-input font-mono font-bold" />
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="space-y-1">
+          <label class="block text-xs font-bold text-[#57544E]">貨幣代碼（例：JPY/KRW/EUR）</label>
+          <input name="currencyCode" type="text" value="${esc(cur.code)}" required class="w-full px-3 py-2 ios-input font-mono font-bold uppercase" />
+        </div>
+        <div class="space-y-1">
+          <label class="block text-xs font-bold text-[#57544E]">總預算（${esc(cur.symbol)}）</label>
+          <input name="budgetJpy" type="number" value="${activeTrip.budgetJpy}" required class="w-full px-3 py-2 ios-input font-mono font-bold" />
+        </div>
       </div>
       <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">儲存目前旅程設定</button>
     </form>
 
-    <!-- Create New Trip -->
+    <!-- Create New Multi-Country Trip -->
     <form id="createTripForm" class="ios-card p-4 space-y-3">
-      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 建立新的日本旅程（多次使用）</div>
-      <input name="title" type="text" placeholder="例如：2027 九州賞櫻 7 天" required class="w-full px-3 py-2 ios-input" />
+      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 建立新旅程（支援日本、韓國、泰國、歐洲、美國等）</div>
+      <div>
+        <label class="block text-xs font-bold text-[#57544E] mb-1">目的地國家（自動切換幣別、語系、天氣與緊急電話）</label>
+        <select id="newTripCountrySelect" name="countryCode" class="w-full px-3 py-2.5 ios-input font-bold">
+          ${Object.values(COUNTRY_PROFILES).map((p) => `<option value="${p.code}">${p.flag} ${esc(p.name)}（${p.currencyCode} ${p.currencySymbol}）</option>`).join('')}
+        </select>
+      </div>
+      <input name="title" type="text" placeholder="旅程名稱（例：2027 首爾賞櫻 5 天）" required class="w-full px-3 py-2 ios-input" />
       <div class="grid grid-cols-2 gap-2.5">
         <div>
           <label class="block text-xs font-bold text-[#57544E] mb-1">出發日</label>
@@ -1017,13 +1136,13 @@ function openTripManagerModal() {
         </div>
         <div>
           <label class="block text-xs font-bold text-[#57544E] mb-1">回程日</label>
-          <input name="endDate" type="date" value="2027-04-07" required class="w-full px-2.5 py-2 ios-input font-mono text-sm" />
+          <input name="endDate" type="date" value="2027-04-06" required class="w-full px-2.5 py-2 ios-input font-mono text-sm" />
         </div>
       </div>
       <div>
         <label class="block text-xs font-bold text-[#57544E] mb-1">主要城市</label>
-        <select name="defaultCity" class="w-full px-3 py-2 ios-input font-bold">
-          ${Object.entries(allCities).map(([k, c]) => `<option value="${k}">${esc(c.name)}</option>`).join('')}
+        <select id="newTripCitySelect" name="defaultCity" class="w-full px-3 py-2 ios-input font-bold">
+          ${buildCityOptionsHtml('JP')}
         </select>
       </div>
       <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-deep text-sm font-extrabold">✨ 建立並切換到新旅程</button>
@@ -1034,11 +1153,20 @@ function openTripManagerModal() {
   document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
   modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
 
+  const countrySel = document.getElementById('newTripCountrySelect');
+  const citySel = document.getElementById('newTripCitySelect');
+  if (countrySel && citySel) {
+    countrySel.onchange = () => {
+      citySel.innerHTML = buildCityOptionsHtml(countrySel.value);
+    };
+  }
+
   box.querySelectorAll('[data-action="switch-trip"]').forEach((btn) => {
     btn.onclick = () => {
       workspace.activeTripId = btn.dataset.id;
       ui.selectedDayIdx = 0;
       ui.selectedNearbyCityKey = null;
+      ui.priceKeyword = '';
       persist();
       ensureWeatherForSelectedDay();
       modal.classList.add('hidden');
@@ -1069,11 +1197,17 @@ function openTripManagerModal() {
       showToast('⚠️ 回程日期不能早於出發日期');
       return;
     }
+    const newCode = (fd.get('currencyCode') || cur.code).trim().toUpperCase();
     activeTrip.tripTitle = fd.get('title').trim();
     activeTrip.startDate = startDate;
     activeTrip.endDate = endDate;
+    if (newCode && newCode !== activeTrip.currencyCode) {
+      activeTrip.currencyCode = newCode;
+      activeTrip.currencySymbol = newCode === 'JPY' ? '¥' : newCode === 'KRW' ? '₩' : newCode === 'THB' ? '฿' : newCode === 'EUR' ? '€' : newCode === 'GBP' ? '£' : `${newCode} `;
+      activeTrip.currencyName = newCode;
+    }
     activeTrip.budgetJpy = Number(fd.get('budgetJpy')) || activeTrip.budgetJpy;
-    activeTrip.days = generateDaysForRange(startDate, endDate, activeTrip.days, activeTrip.days[0]?.cities || ['tokyo']);
+    activeTrip.days = generateDaysForRange(startDate, endDate, activeTrip.days, activeTrip.days[0]?.cities || [Object.keys(activeProfile.cities)[0]]);
     clampSelectedDay();
     persist();
     ensureWeatherForSelectedDay();
@@ -1091,6 +1225,7 @@ function openTripManagerModal() {
       return;
     }
     const created = createNewTrip({
+      countryCode: fd.get('countryCode') || 'JP',
       title: fd.get('title').trim(),
       startDate,
       endDate,
@@ -1100,18 +1235,21 @@ function openTripManagerModal() {
     workspace.activeTripId = created.id;
     ui.selectedDayIdx = 0;
     ui.selectedNearbyCityKey = null;
+    ui.priceKeyword = '';
     persist();
     ensureWeatherForSelectedDay();
     modal.classList.add('hidden');
-    showToast(`🎉 已建立「${created.tripTitle}」`);
+    const prof = getCountryProfile(created.countryCode);
+    showToast(`🎉 已建立 ${prof.flag}「${created.tripTitle}」`);
   };
 }
 
-// --- iOS Sheet 2: Multi-City Picker & Add Custom City ---
+// --- iOS Sheet 2: Multi-City Picker & Add Global Custom City ---
 function openCityPickerModal() {
   const modal = document.getElementById('modalOverlay');
   const box = document.getElementById('modalContent');
   const trip = getActiveTrip();
+  const profile = getActiveProfile();
   const day = trip.days[ui.selectedDayIdx];
   const allCities = getAllCities();
 
@@ -1123,7 +1261,7 @@ function openCityPickerModal() {
     </div>
 
     <section class="ios-card p-4 space-y-3">
-      <p class="text-sm text-[#57544E]">點選這一天會去的城市（例如同一天從東京去河口湖，可同時勾選多個城市，天氣會一起顯示）：</p>
+      <p class="text-sm text-[#57544E]">點選這一天會去的城市（可同時勾選多個城市，當地即時天氣會一起顯示）：</p>
       <div class="flex flex-wrap gap-2">
         ${Object.entries(allCities).map(([key, info]) => {
           const selected = day.cities.includes(key);
@@ -1140,10 +1278,10 @@ function openCityPickerModal() {
     </section>
 
     <form id="addCustomCityForm" class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 找不到想去的城市？自行新增</div>
-      <p class="text-xs text-[#57544E]">輸入日本地名（如：江之島、合掌村、阿蘇、別府），系統會自動定位並抓當地天氣。</p>
+      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 找不到想去的城市？自行新增全球城市</div>
+      <p class="text-xs text-[#57544E]">輸入全球任一城市或地名（如：江之島、慶州、清萊、蘇黎世、墨爾本），系統會自動定位並抓取當地天氣與時區。</p>
       <div class="flex gap-2">
-        <input name="cityName" type="text" placeholder="輸入日本城市或地區名稱" required class="flex-1 px-3.5 py-2.5 ios-input font-semibold" />
+        <input name="cityName" type="text" placeholder="輸入城市或地區名稱" required class="flex-1 px-3.5 py-2.5 ios-input font-semibold" />
         <button type="submit" class="px-4 py-2.5 rounded-2xl kyoto-btn-primary text-sm font-extrabold shrink-0">新增</button>
       </div>
     </form>
@@ -1187,9 +1325,9 @@ function openCityPickerModal() {
     submitBtn.textContent = '定位中...';
     submitBtn.disabled = true;
 
-    const geo = await geocodeJapanCity(name);
+    const geo = await geocodeCity(name, profile.code);
     const key = `custom_${Date.now()}`;
-    workspace.customCities[key] = { name, lat: geo.lat, lng: geo.lng, query: geo.query };
+    workspace.customCities[key] = { name, lat: geo.lat, lng: geo.lng, query: geo.query, timezone: geo.timezone };
     if (!day.cities.includes(key)) day.cities.push(key);
     persist();
     openCityPickerModal();
@@ -1334,10 +1472,10 @@ function openCollabModal() {
   };
 }
 
-// --- iOS Sheet 4: Japanese Point-and-Show Phrase Cards (Senior-Friendly + Voice) ---
+// --- iOS Sheet 4: Multi-Language Point-and-Show Phrase Cards + Speech ---
 let selectedPhraseCategory = '全部';
 
-function speakJapanese(text) {
+function speakInLanguage(text, langCode) {
   if (!('speechSynthesis' in window)) {
     showToast('此瀏覽器不支援語音朗讀，可直接出示畫面給店員看');
     return;
@@ -1345,7 +1483,7 @@ function speakJapanese(text) {
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'ja-JP';
+    utter.lang = langCode || getActiveProfile().speechLang || 'ja-JP';
     utter.rate = 0.85;
     window.speechSynthesis.speak(utter);
   } catch (_) {
@@ -1356,9 +1494,11 @@ function speakJapanese(text) {
 function openPhraseModal(activePhraseId = null) {
   const modal = document.getElementById('modalOverlay');
   const box = document.getElementById('modalContent');
+  const profile = getActiveProfile();
+  const phrases = profile.phrases || [];
 
   if (activePhraseId) {
-    const ph = JAPAN_PHRASE_CARDS.find((p) => p.id === activePhraseId);
+    const ph = phrases.find((p) => p.id === activePhraseId);
     if (!ph) return;
     box.innerHTML = `
       <div class="ios-sheet-handle"></div>
@@ -1368,37 +1508,37 @@ function openPhraseModal(activePhraseId = null) {
       </div>
 
       <div class="ios-card p-6 text-center space-y-4">
-        <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[#FAF2DE] text-[#4A3810]">${esc(ph.category)}・可直接出示給店員看</span>
-        <div class="text-3xl font-extrabold text-[#1A1A18] leading-snug tracking-wide py-2">${esc(ph.jp)}</div>
-        <div class="text-sm font-semibold text-[#57544E]">${esc(ph.kana)}</div>
+        <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[#FAF2DE] text-[#4A3810]">${profile.flag} ${esc(ph.category)}・可直接出示給店員看</span>
+        <div class="text-3xl font-extrabold text-[#1A1A18] leading-snug tracking-wide py-2">${esc(ph.local)}</div>
+        <div class="text-sm font-semibold text-[#57544E]">${esc(ph.reading || '')}</div>
         <div class="pt-3 border-t border-[rgba(26,26,24,0.10)] text-lg font-extrabold text-[#3E7043]">
           ${esc(ph.zh)}
         </div>
         <button id="speakPhraseBtn" type="button" class="w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold shadow-sm">
-          🔊 唸出日語發音
+          🔊 唸出當地語音
         </button>
       </div>
     `;
     modal.classList.remove('hidden');
     document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
     document.getElementById('backToPhrasesBtn').onclick = () => openPhraseModal(null);
-    document.getElementById('speakPhraseBtn').onclick = () => speakJapanese(ph.jp);
+    document.getElementById('speakPhraseBtn').onclick = () => speakInLanguage(ph.local, profile.speechLang);
     modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
     return;
   }
 
   const categories = ['全部', '購物結帳', '餐廳點餐', '交通問路', '緊急求助'];
   const list = selectedPhraseCategory === '全部'
-    ? JAPAN_PHRASE_CARDS
-    : JAPAN_PHRASE_CARDS.filter((p) => p.category === selectedPhraseCategory);
+    ? phrases
+    : phrases.filter((p) => p.category === selectedPhraseCategory);
 
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🗣️ 手指日語溝通卡</h2>
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">🗣️ ${profile.flag} ${esc(profile.phraseTitle)}</h2>
       <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
     </div>
-    <p class="text-xs font-semibold text-[#57544E]">點擊任一張卡片即可「超大字體全螢幕」出示給日本店員看，也支援日語發音。</p>
+    <p class="text-xs font-semibold text-[#57544E]">點擊任一張卡片即可「超大字體全螢幕」出示給當地店員看，也支援語音朗讀。</p>
 
     <div class="flex gap-1.5 overflow-x-auto hide-scrollbar pb-1">
       ${categories.map((cat) => `
@@ -1417,8 +1557,8 @@ function openPhraseModal(activePhraseId = null) {
             <span class="text-base font-extrabold text-[#1A1A18]">${esc(ph.zh)}</span>
             <span class="shrink-0 text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937]">放大出示 ↗</span>
           </div>
-          <div class="text-base font-bold text-[#245937]">${esc(ph.jp)}</div>
-          <div class="text-xs text-[#57544E]">${esc(ph.kana)}</div>
+          <div class="text-base font-bold text-[#245937]">${esc(ph.local)}</div>
+          <div class="text-xs text-[#57544E]">${esc(ph.reading || '')}</div>
         </button>
       `).join('')}
     </div>
@@ -1440,7 +1580,7 @@ function openPhraseModal(activePhraseId = null) {
   });
 }
 
-// --- iOS Sheet 5: Quick Ticket & Visit Japan Web Wallet ---
+// --- iOS Sheet 5: Quick Ticket & Entry Document Wallet ---
 let pendingTicketImage = '';
 
 function openTicketsModal() {
@@ -1452,12 +1592,11 @@ function openTicketsModal() {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🎟️ 常用票券與 VJW 快速夾</h2>
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">🎟️ 常用票券與入境文件夾</h2>
       <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
     </div>
-    <p class="text-xs font-semibold text-[#57544E]">集中放 Visit Japan Web QR Code、JR Pass、新幹線票或飯店確認單，過海關與進站時 1 秒放大出示。</p>
+    <p class="text-xs font-semibold text-[#57544E]">集中放電子入境 QR Code、簽證、交通票券或飯店確認單，過海關與進站時 1 秒放大出示。</p>
 
-    <!-- Existing Tickets -->
     <div class="space-y-3">
       ${trip.tickets.length === 0 ? `<div class="ios-card p-5 text-center text-sm font-semibold text-[#57544E]">尚未加入任何票券，可在下方新增。</div>` : ''}
       ${trip.tickets.map((tk) => `
@@ -1486,11 +1625,10 @@ function openTicketsModal() {
       `).join('')}
     </div>
 
-    <!-- Add New Ticket Form -->
     <form id="addTicketForm" class="ios-card p-4 space-y-2.5">
       <div class="text-sm font-extrabold text-[#1A1A18]">➕ 新增常用票券／憑證</div>
       <div class="grid grid-cols-3 gap-2">
-        <input name="title" type="text" placeholder="例：新幹線車票、保險單" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
+        <input name="title" type="text" placeholder="例：電子簽證、車票" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
         <select name="category" class="px-2 py-2 ios-input text-xs font-bold">
           <option>入境通關</option><option>交通票券</option><option>住宿確認</option><option>門票憑證</option><option>網路通訊</option>
         </select>
@@ -1505,16 +1643,8 @@ function openTicketsModal() {
   `;
 
   modal.classList.remove('hidden');
-  document.getElementById('closeModalBtn').onclick = () => {
-    pendingTicketImage = '';
-    modal.classList.add('hidden');
-  };
-  modal.onclick = (e) => {
-    if (e.target === modal) {
-      pendingTicketImage = '';
-      modal.classList.add('hidden');
-    }
-  };
+  document.getElementById('closeModalBtn').onclick = () => { pendingTicketImage = ''; modal.classList.add('hidden'); };
+  modal.onclick = (e) => { if (e.target === modal) { pendingTicketImage = ''; modal.classList.add('hidden'); } };
 
   box.querySelectorAll('[data-action="view-ticket-img"]').forEach((btn) => {
     btn.onclick = () => {
@@ -1582,20 +1712,20 @@ function openTicketsModal() {
   };
 }
 
-// --- iOS Sheet 6: Hotel Take-Me-Back Taxi Card & Emergency Contacts ---
+// --- iOS Sheet 6: Hotel Take-Me-Back Taxi Card & Country Emergency Contacts ---
 function openEmergencyModal(taxiHotelId = null) {
   const modal = document.getElementById('modalOverlay');
   const box = document.getElementById('modalContent');
   const trip = getActiveTrip();
+  const profile = getActiveProfile();
   if (!Array.isArray(trip.hotels)) trip.hotels = [];
   if (!trip.emergencyInfo) trip.emergencyInfo = { familyContact: '', insuranceNote: '' };
 
-  // Full-screen giant Taxi Card mode for showing directly to Japanese taxi drivers
   if (taxiHotelId) {
     const ht = trip.hotels.find((h) => h.id === taxiHotelId);
     if (!ht) return;
     const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${ht.jpName || ht.name} ${ht.address}`)}&travelmode=transit`;
-    const spokenText = `運転手さん、${ht.jpName || ht.name}までお願いします。住所は${ht.address}です。`;
+    const spokenText = profile.taxiSpoken(ht.jpName || ht.name, ht.address);
 
     box.innerHTML = `
       <div class="ios-sheet-handle"></div>
@@ -1607,8 +1737,8 @@ function openEmergencyModal(taxiHotelId = null) {
       <div class="ios-card p-5 space-y-4 border-2 border-[#9E2E22]/30">
         <div class="text-center space-y-1.5 pb-3 border-b border-[rgba(26,26,24,0.10)]">
           <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[#FBEAE8] text-[#9E2E22]">🚕 請直接拿給計程車司機看</span>
-          <div class="text-2xl font-extrabold text-[#1A1A18] leading-snug pt-1">運転手さん、<br/>このホテルまでお願いします</div>
-          <div class="text-sm font-semibold text-[#57544E]">（司機先生，請載我到這間飯店）</div>
+          <div class="text-2xl font-extrabold text-[#1A1A18] leading-snug pt-1 whitespace-pre-line">${esc(profile.taxiHeaderLocal)}</div>
+          <div class="text-sm font-semibold text-[#57544E]">（${esc(profile.taxiHeaderZh)}）</div>
         </div>
 
         <div class="bg-[#FAF2DE] p-4 rounded-2xl space-y-2 text-center">
@@ -1624,7 +1754,7 @@ function openEmergencyModal(taxiHotelId = null) {
 
         <div class="space-y-2">
           <button id="speakTaxiBtn" type="button" class="w-full py-3.5 rounded-2xl kyoto-btn-deep text-base font-extrabold shadow-sm">
-            🔊 唸出日語給司機聽
+            🔊 唸出當地語音給司機聽
           </button>
           <a href="${navUrl}" target="_blank" rel="noopener" class="block w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold text-center shadow-sm">
             🧭 Google 地圖導航回飯店 ↗
@@ -1635,27 +1765,20 @@ function openEmergencyModal(taxiHotelId = null) {
     modal.classList.remove('hidden');
     document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
     document.getElementById('backToEmergencyBtn').onclick = () => openEmergencyModal(null);
-    document.getElementById('speakTaxiBtn').onclick = () => speakJapanese(spokenText);
+    document.getElementById('speakTaxiBtn').onclick = () => speakInLanguage(spokenText, profile.speechLang);
     modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
     return;
   }
 
-  const emergencyNumbers = [
-    { icon: '🚔', label: '日本報警電話', num: '110', desc: '遺失護照、治安求助' },
-    { icon: '🚑', label: '日本救護車／火警', num: '119', desc: '身體不適、緊急就醫' },
-    { icon: '🇹🇼', label: '駐日代表處急難救助（東京）', num: '080-1009-7179', desc: '24 小時旅外國人急難專線' },
-    { icon: '🇹🇼', label: '駐大阪辦事處急難救助', num: '090-8794-4568', desc: '關西地區 24 小時急難專線' },
-    { icon: '📞', label: '日本觀光局中文諮詢 (JNTO)', num: '050-3816-2787', desc: '24 小時免費中文旅遊／醫療協助' }
-  ];
+  const emergencyNumbers = profile.emergencyNumbers || [];
 
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🚕 帶我回飯店與緊急聯絡</h2>
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">🚕 ${profile.flag} 回飯店與緊急聯絡</h2>
       <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
     </div>
 
-    <!-- Section 1: Saved Hotels -->
     <div class="space-y-3">
       <div class="px-1 text-sm font-extrabold text-[#1A1A18]">🏨 住宿飯店計程車卡（走累或走散時點開給司機看）</div>
       ${trip.hotels.length === 0 ? `<div class="ios-card p-4 text-center text-sm text-[#57544E]">尚未新增住宿飯店。</div>` : ''}
@@ -1685,36 +1808,33 @@ function openEmergencyModal(taxiHotelId = null) {
       }).join('')}
     </div>
 
-    <!-- Add Hotel Form -->
     <form id="addHotelForm" class="ios-card p-4 space-y-2.5">
       <div class="text-sm font-extrabold text-[#1A1A18]">➕ 新增住宿飯店</div>
       <div class="grid grid-cols-2 gap-2">
-        <input name="name" type="text" placeholder="中文名稱（例：新宿王子）" required class="px-3 py-2 ios-input text-sm font-semibold" />
-        <input name="dates" type="text" placeholder="日期（例：12/15–21）" class="px-3 py-2 ios-input text-sm" />
+        <input name="name" type="text" placeholder="中文名稱" required class="px-3 py-2 ios-input text-sm font-semibold" />
+        <input name="dates" type="text" placeholder="日期（例：4/1–4/5）" class="px-3 py-2 ios-input text-sm" />
       </div>
-      <input name="jpName" type="text" placeholder="日文飯店名稱（給司機看更清楚）" class="w-full px-3 py-2 ios-input text-sm" />
-      <input name="address" type="text" placeholder="日文地址（必填）" required class="w-full px-3 py-2 ios-input text-sm" />
-      <input name="phone" type="tel" placeholder="飯店電話（選填，如 03-3205-1111）" class="w-full px-3 py-2 ios-input text-sm font-mono" />
+      <input name="jpName" type="text" placeholder="當地語言／英文飯店名稱（給司機看更清楚）" class="w-full px-3 py-2 ios-input text-sm" />
+      <input name="address" type="text" placeholder="當地完整地址（必填）" required class="w-full px-3 py-2 ios-input text-sm" />
+      <input name="phone" type="tel" placeholder="飯店電話（選填）" class="w-full px-3 py-2 ios-input text-sm font-mono" />
       <button type="submit" class="w-full py-2.5 rounded-2xl kyoto-btn-primary text-sm font-extrabold">✅ 加入住宿飯店</button>
     </form>
 
-    <!-- Section 2: Emergency Contacts -->
     <section class="ios-card p-4 space-y-2.5 border border-[#9E2E22]/25">
-      <div class="text-sm font-extrabold text-[#9E2E22]">🆘 日本緊急求助電話（點號碼直接撥打）</div>
+      <div class="text-sm font-extrabold text-[#9E2E22]">🆘 ${esc(profile.name)}緊急求助電話（點號碼直接撥打）</div>
       <div class="space-y-2">
         ${emergencyNumbers.map((em) => `
           <a href="tel:${em.num}" class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#ECE8E0] hover:bg-[#E1DDD3] transition">
             <div class="min-w-0">
-              <div class="text-sm font-extrabold text-[#1A1A18]">${em.icon} ${em.label}</div>
-              <div class="text-xs text-[#57544E]">${em.desc}</div>
+              <div class="text-sm font-extrabold text-[#1A1A18]">${em.icon} ${esc(em.label)}</div>
+              <div class="text-xs text-[#57544E]">${esc(em.desc)}</div>
             </div>
-            <span class="shrink-0 px-3 py-1.5 rounded-full bg-[#9E2E22] text-white font-mono text-xs font-extrabold">${em.num}</span>
+            <span class="shrink-0 px-3 py-1.5 rounded-full bg-[#9E2E22] text-white font-mono text-xs font-extrabold">${esc(em.num)}</span>
           </a>
         `).join('')}
       </div>
     </section>
 
-    <!-- Section 3: Personal Family / Insurance Note -->
     <form id="saveEmergencyNoteForm" class="ios-card p-4 space-y-2.5">
       <div class="text-sm font-extrabold text-[#1A1A18]">📋 家人緊急電話與旅平險備註</div>
       <input name="familyContact" type="text" value="${esc(trip.emergencyInfo.familyContact || '')}" placeholder="同行／台灣家人電話（例：兒子 0912-345-678）" class="w-full px-3 py-2 ios-input text-sm" />
@@ -1768,15 +1888,16 @@ function openEmergencyModal(taxiHotelId = null) {
   };
 }
 
-// --- iOS Sheet 7: Winter Packing Checklist ---
+// --- iOS Sheet 7: Season & Country-Aware Packing Checklist ---
 let packingFilter = '全部';
 
 function openPackingModal() {
   const modal = document.getElementById('modalOverlay');
   const box = document.getElementById('modalContent');
   const trip = getActiveTrip();
+  const profile = getActiveProfile();
   if (!Array.isArray(trip.packingList)) {
-    trip.packingList = createDefaultWinterPackingList();
+    trip.packingList = createPackingListForTrip(profile.code, trip.startDate);
   }
 
   const total = trip.packingList.length;
@@ -1789,7 +1910,7 @@ function openPackingModal() {
     return true;
   });
 
-  const categoriesOrder = ['證件與金錢', '網路與 3C', '冬季衣物與雨具', '藥品與小物', '其他'];
+  const categoriesOrder = ['證件與金錢', '網路與 3C', '冬季衣物與雨具', '衣物與防曬雨具', '藥品與小物', '其他'];
   const grouped = {};
   filtered.forEach((item) => {
     const cat = item.category || '其他';
@@ -1805,11 +1926,10 @@ function openPackingModal() {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🧳 冬季出發前行李檢查清單</h2>
+      <h2 class="text-lg font-extrabold text-[#1A1A18]">🧳 ${profile.flag} 出發前行李檢查清單</h2>
       <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
     </div>
 
-    <!-- Packing Progress Card -->
     <section class="ios-card p-4 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
         <span class="text-sm font-extrabold text-[#1A1A18]">
@@ -1832,7 +1952,6 @@ function openPackingModal() {
       </div>
     </section>
 
-    <!-- Categorized Checklist -->
     <div class="space-y-3">
       ${orderedCats.length === 0 ? `<div class="ios-card p-5 text-center text-sm font-semibold text-[#57544E]">這個篩選分類下沒有項目。</div>` : ''}
       ${orderedCats.map((cat) => `
@@ -1855,15 +1974,15 @@ function openPackingModal() {
       `).join('')}
     </div>
 
-    <!-- Add Custom Packing Item -->
     <form id="addPackingForm" class="ios-card p-4 space-y-2.5">
       <div class="text-sm font-extrabold text-[#1A1A18]">➕ 自由新增攜帶物品</div>
       <div class="grid grid-cols-3 gap-2">
-        <input name="name" type="text" placeholder="例：暖暖包、老花眼鏡" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
+        <input name="name" type="text" placeholder="例：萬用轉接頭、老花眼鏡" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
         <select name="category" class="px-2 py-2 ios-input text-xs font-bold">
-          <option>冬季衣物與雨具</option>
           <option>證件與金錢</option>
           <option>網路與 3C</option>
+          <option>冬季衣物與雨具</option>
+          <option>衣物與防曬雨具</option>
           <option>藥品與小物</option>
           <option>其他</option>
         </select>
@@ -1877,10 +1996,7 @@ function openPackingModal() {
   modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
 
   box.querySelectorAll('[data-action="packing-filter"]').forEach((btn) => {
-    btn.onclick = () => {
-      packingFilter = btn.dataset.filter;
-      openPackingModal();
-    };
+    btn.onclick = () => { packingFilter = btn.dataset.filter; openPackingModal(); };
   });
 
   document.getElementById('resetPackingBtn').onclick = () => {
@@ -1930,9 +2046,13 @@ function render() {
   applyFontPreference();
   clampSelectedDay();
   const trip = getActiveTrip();
+  const profile = getActiveProfile();
 
-  document.getElementById('headerTripTitle').textContent = trip.tripTitle;
+  document.getElementById('headerTripTitle').textContent = `${profile.flag} ${trip.tripTitle}`;
   document.getElementById('headerDateRange').textContent = `📅 ${formatShortRange(trip.startDate, trip.endDate)}（共 ${trip.days.length} 天・點此切換或改日期）`;
+  const phraseLabelEl = document.getElementById('phraseBtnLabel');
+  if (phraseLabelEl) phraseLabelEl.textContent = profile.phraseLabel || '溝通卡';
+  updateHeaderClock();
 
   const main = document.getElementById('appMain');
   if (ui.activeTab === 'itinerary') main.innerHTML = renderItinerary();
@@ -1953,8 +2073,9 @@ function render() {
 function bindDynamicEvents() {
   const main = document.getElementById('appMain');
   const trip = getActiveTrip();
+  const profile = getActiveProfile();
+  const cur = getCurrency();
 
-  // Trip manager & City picker triggers inside content
   main.querySelectorAll('[data-action="open-trip-manager"]').forEach((btn) => {
     btn.onclick = openTripManagerModal;
   });
@@ -1970,7 +2091,6 @@ function bindDynamicEvents() {
     };
   });
 
-  // Itinerary handlers
   main.querySelectorAll('[data-action="select-day"]').forEach((btn) => {
     btn.onclick = () => {
       ui.selectedDayIdx = Number(btn.dataset.idx);
@@ -2051,10 +2171,7 @@ function bindDynamicEvents() {
   }
 
   main.querySelectorAll('[data-action="remove-pending-photo"]').forEach((btn) => {
-    btn.onclick = () => {
-      ui.pendingSpotPhotos.splice(Number(btn.dataset.pidx), 1);
-      render();
-    };
+    btn.onclick = () => { ui.pendingSpotPhotos.splice(Number(btn.dataset.pidx), 1); render(); };
   });
 
   main.querySelectorAll('[data-action="upload-spot-photo"]').forEach((input) => {
@@ -2130,7 +2247,7 @@ function bindDynamicEvents() {
       ui.pendingSpotPhotos = [];
       ui.showAddSpot = false;
       persist();
-      showToast('✅ 已加入行程！點擊導航按鈕即可出發');
+      showToast('✅ 已加入行程！點擊綠色按鈕即可導航');
     };
   }
 
@@ -2161,10 +2278,7 @@ function bindDynamicEvents() {
       ui.priceKeyword = kwInput.value;
       render();
       const next = document.getElementById('priceKeywordInput');
-      if (next) {
-        next.focus();
-        next.setSelectionRange(ui.priceKeyword.length, ui.priceKeyword.length);
-      }
+      if (next) { next.focus(); next.setSelectionRange(ui.priceKeyword.length, ui.priceKeyword.length); }
     };
   }
 
@@ -2178,14 +2292,14 @@ function bindDynamicEvents() {
   const quickAddSearch = main.querySelector('[data-action="quick-add-from-search"]');
   if (quickAddSearch) {
     quickAddSearch.onclick = () => {
-      const resolved = resolveJapaneseQuery(ui.priceKeyword);
+      const resolved = resolveLocalKeyword(ui.priceKeyword);
       if (!resolved.display) return;
       trip.shoppingList.unshift({
         id: 'sh-' + Date.now(),
         name: resolved.display,
-        jpKeyword: resolved.jp,
+        jpKeyword: resolved.local,
         category: resolved.matchedPreset?.category || '購物',
-        targetPriceJpy: resolved.matchedPreset?.refJpy || 1500,
+        targetPriceJpy: resolved.matchedPreset?.refPrice || profile.defaultConvAmount || 100,
         store: '待比價',
         bought: false,
         taxFree: true,
@@ -2209,10 +2323,10 @@ function bindDynamicEvents() {
       trip.shoppingList.unshift({
         id: 'sh-' + Date.now(),
         name,
-        jpKeyword: resolveJapaneseQuery(name).jp,
+        jpKeyword: resolveLocalKeyword(name).local,
         category: '購物',
         targetPriceJpy: Number(fd.get('price')) || 0,
-        store: fd.get('store') || '日本通路',
+        store: fd.get('store') || '當地通路',
         bought: false,
         taxFree: true,
         transferred: false,
@@ -2259,17 +2373,17 @@ function bindDynamicEvents() {
     };
   });
 
-  // Expense handlers
+  // Expense & Multi-Currency handlers
   const refreshRateBtn = main.querySelector('[data-action="refresh-rate"]');
   if (refreshRateBtn) {
     refreshRateBtn.onclick = async () => {
       refreshRateBtn.textContent = '更新中...';
-      const live = await fetchLiveJpyToTwdRate();
+      const live = await fetchLiveRateToTwd(cur.code);
       if (live) {
         trip.exchangeRate = live.rate;
         trip.rateUpdatedAt = live.updatedAt;
         persist();
-        showToast(`✅ 最新匯率：1 日幣 = 台幣 ${live.rate}`);
+        showToast(`✅ 最新匯率：1 ${cur.code} = 台幣 ${live.rate}`);
       } else {
         render();
         showToast('目前離線，保留原本匯率');
@@ -2281,31 +2395,31 @@ function bindDynamicEvents() {
   if (rateInput) {
     rateInput.onchange = () => {
       const v = parseFloat(rateInput.value);
-      if (v > 0) {
-        trip.exchangeRate = v;
-        persist();
-      }
+      if (v > 0) { trip.exchangeRate = v; persist(); }
     };
   }
 
-  const convJpy = document.getElementById('convJpy');
+  const convLocal = document.getElementById('convLocal');
   const convTwd = document.getElementById('convTwd');
   const taxText = document.getElementById('taxFreeCalcText');
-  if (convJpy && convTwd && taxText) {
-    const updateTaxPreview = (jpyVal) => {
-      const tf = Math.round(jpyVal / 1.1);
-      taxText.textContent = `免稅 10% 參考價：¥${fmt(tf)} ≈ 台幣 $${fmt(jpyToTwd(tf))}`;
+  if (convLocal && convTwd && taxText) {
+    const tfRate = profile.taxFreeRate || 0;
+    const updateTaxPreview = (amtVal) => {
+      if (tfRate > 0) {
+        const tf = Math.round(amtVal / (1 + tfRate / 100));
+        taxText.textContent = `退稅約 ${tfRate}% 參考價：${cur.symbol}${fmt(tf)} ≈ 台幣 $${fmt(toTwd(tf))}`;
+      }
     };
-    convJpy.oninput = () => {
-      const v = parseFloat(convJpy.value) || 0;
-      convTwd.value = jpyToTwd(v);
+    convLocal.oninput = () => {
+      const v = parseFloat(convLocal.value) || 0;
+      convTwd.value = toTwd(v);
       updateTaxPreview(v);
     };
     convTwd.oninput = () => {
       const v = parseFloat(convTwd.value) || 0;
-      const j = Math.round(v / trip.exchangeRate);
-      convJpy.value = j;
-      updateTaxPreview(j);
+      const localVal = Number((v / trip.exchangeRate).toFixed(trip.exchangeRate >= 10 ? 2 : 0));
+      convLocal.value = localVal;
+      updateTaxPreview(localVal);
     };
   }
 
@@ -2316,19 +2430,19 @@ function bindDynamicEvents() {
       const fd = new FormData(addExpForm);
       const splitBetween = fd.getAll('splitBetween');
       const paidBy = fd.get('paidBy') || trip.currentUser;
-      const amountJpy = Number(fd.get('amountJpy')) || 0;
+      const amount = Number(fd.get('amountJpy')) || 0;
       trip.expenses.push({
         id: 'ex-' + Date.now(),
         date: trip.days[ui.selectedDayIdx].date,
         title: fd.get('title'),
         category: fd.get('category'),
-        amountJpy,
+        amountJpy: amount,
         payment: fd.get('payment'),
         paidBy,
         splitBetween: splitBetween.length > 0 ? splitBetween : [paidBy]
       });
       persist();
-      showToast(`✅ 已記帳 ¥${fmt(amountJpy)}（台幣約 $${fmt(jpyToTwd(amountJpy))}）`);
+      showToast(`✅ 已記帳 ${cur.symbol}${fmt(amount)}（台幣約 $${fmt(toTwd(amount))}）`);
     };
   }
 
@@ -2356,7 +2470,7 @@ function bindDynamicEvents() {
   main.querySelectorAll('[data-action="add-nearby-spot"]').forEach((btn) => {
     btn.onclick = () => {
       const day = trip.days[ui.selectedDayIdx];
-      const list = NEARBY_PRESETS[btn.dataset.city] || NEARBY_PRESETS.tokyo;
+      const list = profile.nearbyPresets?.[btn.dataset.city] || Object.values(profile.nearbyPresets || {})[0] || [];
       const place = list.find((p) => p.id === btn.dataset.id);
       if (!place) return;
       day.items.push({
@@ -2367,6 +2481,7 @@ function bindDynamicEvents() {
         transport: `走路約 ${place.walkMin} 分鐘 (${place.distance})`,
         note: `⭐ ${place.rating} 分 · ${place.price}`,
         mapsUrl: '',
+        photos: [],
         addedBy: trip.currentUser
       });
       persist();
@@ -2420,6 +2535,7 @@ if ('serviceWorker' in navigator) {
 
 render();
 ensureWeatherForSelectedDay();
+setInterval(updateHeaderClock, 30000);
 collab.startCloudPolling(() => workspace.updatedAt);
 if (loaded.importedFromLink) {
   showToast('✅ 已成功載入家人分享的旅程！');

@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>TabiNote 旅記 — 京都和紙風日本旅遊助手</title>
-  <meta name="description" content="京都和紙風、長輩友善大字體日本旅遊 PWA：支援多次旅程與自訂日期區間、當日多城市管理、Google 地圖導航、即時天氣穿衣提醒、購物比價與記帳分帳。" />
+  <title>TabiNote 旅記 — 京都和紙風旅遊隨身助手</title>
+  <meta name="description" content="京都和紙風、長輩友善大字體多國旅遊 PWA：支援日本、韓國、泰國、新加坡、歐洲、美國與自訂國家；行程導航、即時天氣與時差、手指溝通卡、票券夾、回飯店計程車卡、購物比價與記帳分帳。" />
   <meta name="theme-color" content="#ECE8E0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -20,22 +20,25 @@
 
     <!-- Kyoto Washi Translucent Top Header -->
     <header class="sticky top-0 z-20 px-4 pt-3 pb-2.5 ios-glass-top space-y-2">
-      <!-- App Brand Row -->
+      <!-- App Brand Row + Local/Taiwan Time Strip -->
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <img src="./icons/icon.svg" alt="TabiNote 旅記" class="w-7 h-7 rounded-lg shrink-0 shadow-sm border border-[rgba(26,26,24,0.12)]" />
           <span class="font-extrabold text-sm tracking-tight text-[#1A1A18] truncate">TabiNote 旅記</span>
         </div>
 
-        <button id="installPwaBtn" type="button" class="hidden shrink-0 text-xs px-3 py-1.5 rounded-full kyoto-btn-primary font-bold shadow-sm">
-          📲 安裝
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <span id="headerTimeStrip" class="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full bg-white/85 border border-[rgba(26,26,24,0.10)] text-[#57544E]"></span>
+          <button id="installPwaBtn" type="button" class="hidden shrink-0 text-xs px-3 py-1.5 rounded-full kyoto-btn-primary font-bold shadow-sm">
+            📲 安裝
+          </button>
+        </div>
       </div>
 
       <!-- Trip Switcher & Date Range -->
       <button id="openTripManagerBtn" type="button" class="w-full text-left min-w-0 group">
         <div class="flex items-center gap-1.5">
-          <span id="headerTripTitle" class="font-extrabold text-xl tracking-tight text-[#1A1A18] truncate">2026 日本冬季 16 天</span>
+          <span id="headerTripTitle" class="font-extrabold text-xl tracking-tight text-[#1A1A18] truncate">🇯🇵 2026 日本冬季 16 天</span>
           <span class="text-xs px-2 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937] font-bold shrink-0">切換 ⌄</span>
         </div>
         <div class="flex items-center gap-2 mt-0.5 text-sm font-semibold text-[#3E7043]">
@@ -56,7 +59,7 @@
         <div class="grid grid-cols-4 gap-1.5">
           <button id="openPhraseBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#FAF2DE] border border-[#C49332]/40 text-[#4A3810] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
             <span class="text-base leading-none mb-0.5">🗣️</span>
-            <span>日語卡</span>
+            <span id="phraseBtnLabel">日語卡</span>
           </button>
           <button id="openTicketsBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#E6F0E7] border border-[#3E7043]/30 text-[#245937] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
             <span class="text-base leading-none mb-0.5">🎟️</span>
