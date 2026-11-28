@@ -1,5 +1,5 @@
 // TabiNote Service Worker — Network-First Auto-Update (for iOS Home Screen PWA) + Offline Fallback
-const CACHE_NAME = 'tabinote-pwa-v16';
+const CACHE_NAME = 'tabinote-pwa-v17';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const STATIC_ASSETS = [
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './js/icons.js',
   './js/countries.js',
   './js/app.js',
   './js/data.js',
