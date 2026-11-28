@@ -1,6 +1,7 @@
 import {
   COUNTRY_PROFILES,
   getCountryProfile,
+  getThemePalette,
   createPackingListForTrip,
   getCitiesForCountry,
   formatShortRange,
@@ -12,6 +13,7 @@ import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd } from './api.js';
 import { CollabEngine, calculateSplitSettlements } from './collab.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
+const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 
 // --- App UI State ---
 const ui = {
@@ -27,7 +29,8 @@ const ui = {
   nearbyOpenOnly: true,
   weatherByCity: {},
   deferredInstallPrompt: null,
-  isXLargeFont: localStorage.getItem(FONT_PREF_KEY) === '1'
+  isXLargeFont: localStorage.getItem(FONT_PREF_KEY) === '1',
+  themeOverride: localStorage.getItem(THEME_MODE_KEY) || 'auto' // 'auto' | 'day' | 'night'
 };
 
 let workspace = null;
@@ -87,17 +90,66 @@ const esc = (str) => String(str ?? '')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
 
-// Compute Local Time vs Taiwan Time string for the header
-function updateHeaderClock() {
-  const el = document.getElementById('headerTimeStrip');
-  if (!el) return;
+// Compute Destination Local Time, auto-apply Country x Day/Night theme, and update header pill
+function getDestinationTimezone() {
   const trip = getActiveTrip();
   const profile = getActiveProfile();
   const day = trip.days[ui.selectedDayIdx];
   const primaryKey = day?.cities?.[0];
   const weatherTz = primaryKey ? ui.weatherByCity[`${profile.code}_${primaryKey}`]?.timezone : null;
   const customTz = primaryKey ? workspace.customCities?.[primaryKey]?.timezone : null;
-  const tz = weatherTz || customTz || profile.timezone || 'Asia/Tokyo';
+  return weatherTz || customTz || profile.timezone || 'Asia/Tokyo';
+}
+
+function applyDynamicTheme() {
+  const profile = getActiveProfile();
+  const tz = getDestinationTimezone();
+  let localHour = new Date().getHours();
+  try {
+    const hStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hour: 'numeric',
+      hour12: false
+    }).format(new Date());
+    const parsed = parseInt(hStr, 10);
+    if (!Number.isNaN(parsed)) localHour = parsed % 24;
+  } catch (_) {}
+
+  const autoNight = localHour < 6 || localHour >= 18;
+  const isNight = ui.themeOverride === 'night' ? true : ui.themeOverride === 'day' ? false : autoNight;
+  const pal = getThemePalette(profile.code, isNight);
+
+  const rootStyle = document.documentElement.style;
+  rootStyle.colorScheme = pal.scheme;
+  rootStyle.setProperty('--t-outer', pal.outerBg);
+  rootStyle.setProperty('--t-bg', pal.bg);
+  rootStyle.setProperty('--t-card', pal.card);
+  rootStyle.setProperty('--t-glass-top', pal.glassTop);
+  rootStyle.setProperty('--t-floating-bar', pal.floatingBar);
+  rootStyle.setProperty('--t-primary', pal.primary);
+  rootStyle.setProperty('--t-deep', pal.deep);
+  rootStyle.setProperty('--t-tint', pal.tint);
+  rootStyle.setProperty('--t-tint-text', pal.tintText);
+  rootStyle.setProperty('--t-accent-bg', pal.accentBg);
+  rootStyle.setProperty('--t-accent-text', pal.accentText);
+  rootStyle.setProperty('--t-accent-border', pal.accentBorder);
+  rootStyle.setProperty('--t-danger', pal.danger);
+  rootStyle.setProperty('--t-danger-bg', pal.dangerBg);
+  rootStyle.setProperty('--t-ink', pal.ink);
+  rootStyle.setProperty('--t-muted', pal.muted);
+  rootStyle.setProperty('--t-input-bg', pal.inputBg);
+  rootStyle.setProperty('--t-sep', pal.sep);
+
+  const meta = document.getElementById('themeColorMeta');
+  if (meta) meta.setAttribute('content', pal.bg);
+
+  return { pal, isNight, tz };
+}
+
+function updateHeaderClock() {
+  const { isNight, tz } = applyDynamicTheme();
+  const el = document.getElementById('headerTimeStrip');
+  if (!el) return;
 
   try {
     const now = new Date();
@@ -109,11 +161,13 @@ function updateHeaderClock() {
     }).format(now);
     const localStr = fmtTime(tz);
     const twStr = fmtTime('Asia/Taipei');
+    const icon = isNight ? '🌙' : '☀️';
+    const modeTag = ui.themeOverride === 'auto' ? '' : '·手動';
     el.textContent = localStr === twStr
-      ? `🕒 當地 ${localStr}（同台灣）`
-      : `🕒 當地 ${localStr}｜台 ${twStr}`;
+      ? `${icon} ${localStr}${modeTag}`
+      : `${icon} 當地 ${localStr}｜台 ${twStr}${modeTag}`;
   } catch (_) {
-    el.textContent = '';
+    el.textContent = isNight ? '🌙 夜間' : '☀️ 日間';
   }
 }
 
@@ -125,8 +179,8 @@ function applyFontPreference() {
     btn.setAttribute('aria-pressed', ui.isXLargeFont ? 'true' : 'false');
     btn.className = `flex items-center justify-center gap-1.5 py-2 px-3 rounded-full border text-sm font-bold shadow-sm active:scale-[0.98] transition ${
       ui.isXLargeFont
-        ? 'bg-[#E6F0E7] border-[#3E7043] text-[#245937]'
-        : 'bg-white border-[rgba(26,26,24,0.12)] text-[#1A1A18]'
+        ? 'bg-[var(--t-tint)] border-[var(--t-primary)] text-[var(--t-tint-text)]'
+        : 'bg-[var(--t-card)] border-[var(--t-sep)] text-[var(--t-ink)]'
     }`;
   }
 }
@@ -177,11 +231,11 @@ function openPhotoLightbox(photoDataUrl, caption) {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-base font-extrabold text-[#1A1A18] truncate">🖼️ ${esc(caption || '檢視照片')}</h2>
-      <button id="closeModalBtn" class="shrink-0 text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">關閉</button>
+      <h2 class="text-base font-extrabold text-[var(--t-ink)] truncate">🖼️ ${esc(caption || '檢視照片')}</h2>
+      <button id="closeModalBtn" class="shrink-0 text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">關閉</button>
     </div>
     <div class="ios-card p-2 overflow-hidden">
-      <img src="${photoDataUrl}" alt="${esc(caption)}" class="w-full max-h-[65dvh] object-contain rounded-xl bg-[#ECE8E0]" />
+      <img src="${photoDataUrl}" alt="${esc(caption)}" class="w-full max-h-[65dvh] object-contain rounded-xl bg-[var(--t-bg)]" />
     </div>
   `;
   modal.classList.remove('hidden');
@@ -297,18 +351,18 @@ function renderItinerary() {
     <!-- Step 1: Day Picker -->
     <section class="space-y-2">
       <div class="flex items-center justify-between px-1">
-        <span class="text-sm font-bold text-[#57544E]">📅 選擇旅遊日期（共 ${trip.days.length} 天）</span>
-        <button data-action="open-trip-manager" class="text-sm font-bold text-[#3E7043]">修改區間 ✎</button>
+        <span class="text-sm font-bold text-[var(--t-muted)]">📅 選擇旅遊日期（共 ${trip.days.length} 天）</span>
+        <button data-action="open-trip-manager" class="text-sm font-bold text-[var(--t-primary)]">修改區間 ✎</button>
       </div>
       <div class="flex gap-2 overflow-x-auto hide-scrollbar pb-1">
         ${trip.days.map((d, idx) => `
           <button data-action="select-day" data-idx="${idx}" class="shrink-0 px-3.5 py-2.5 rounded-2xl text-sm font-bold transition ${
             idx === ui.selectedDayIdx
-              ? 'bg-[#3E7043] text-white shadow-sm'
-              : 'bg-white text-[#1A1A18] border border-[rgba(26,26,24,0.10)]'
+              ? 'bg-[var(--t-primary)] text-white shadow-sm'
+              : 'bg-[var(--t-card)] text-[var(--t-ink)] border border-[var(--t-sep)]'
           }">
             <div>第 ${d.dayNumber} 天</div>
-            <div class="text-xs mt-0.5 ${idx === ui.selectedDayIdx ? 'text-[#E6F0E7]' : 'text-[#57544E]'}">${d.date}(${d.weekday})</div>
+            <div class="text-xs mt-0.5 ${idx === ui.selectedDayIdx ? 'text-white/85' : 'text-[var(--t-muted)]'}">${d.date}(${d.weekday})</div>
           </button>
         `).join('')}
       </div>
@@ -317,8 +371,8 @@ function renderItinerary() {
     <!-- Multi-City Selector Card -->
     <section class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <div class="text-base font-extrabold text-[#1A1A18]">🏙️ 當日停留城市（可多選）</div>
-        <button data-action="open-city-picker" class="px-3 py-1.5 rounded-full bg-[#E6F0E7] text-[#245937] text-sm font-bold">
+        <div class="text-base font-extrabold text-[var(--t-ink)]">🏙️ 當日停留城市（可多選）</div>
+        <button data-action="open-city-picker" class="px-3 py-1.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] text-sm font-bold">
           ＋ 新增／調整
         </button>
       </div>
@@ -327,9 +381,9 @@ function renderItinerary() {
         ${dayCityKeys.map((ck) => {
           const info = getCityInfo(ck);
           return `
-            <span class="inline-flex items-center gap-1.5 pl-3.5 pr-2 py-1.5 rounded-full bg-[#ECE8E0] border border-[rgba(26,26,24,0.10)] text-sm font-bold text-[#1A1A18]">
+            <span class="inline-flex items-center gap-1.5 pl-3.5 pr-2 py-1.5 rounded-full bg-[var(--t-bg)] border border-[var(--t-sep)] text-sm font-bold text-[var(--t-ink)]">
               <span>📍 ${esc(info.name)}</span>
-              ${dayCityKeys.length > 1 ? `<button data-action="remove-day-city" data-city="${esc(ck)}" class="w-6 h-6 rounded-full bg-[rgba(26,26,24,0.12)] text-[#57544E] text-xs font-bold flex items-center justify-center">✕</button>` : ''}
+              ${dayCityKeys.length > 1 ? `<button data-action="remove-day-city" data-city="${esc(ck)}" class="w-6 h-6 rounded-full bg-[var(--t-sep)] text-[var(--t-muted)] text-xs font-bold flex items-center justify-center">✕</button>` : ''}
             </span>`;
         }).join('')}
       </div>
@@ -341,11 +395,11 @@ function renderItinerary() {
 
     <!-- Country Practical Tips Strip (Voltage, Tipping, Local Advice) -->
     <details class="ios-card px-4 py-3 text-sm">
-      <summary class="font-extrabold text-[#245937] cursor-pointer list-none flex items-center justify-between">
+      <summary class="font-extrabold text-[var(--t-tint-text)] cursor-pointer list-none flex items-center justify-between">
         <span>${profile.flag} ${esc(profile.name)}旅遊須知（電壓／小費／提醒）</span>
-        <span class="text-xs text-[#57544E]">展開 ⌄</span>
+        <span class="text-xs text-[var(--t-muted)]">展開 ⌄</span>
       </summary>
-      <div class="mt-2.5 pt-2.5 border-t border-[rgba(26,26,24,0.08)] space-y-1.5 text-xs text-[#1A1A18] leading-relaxed">
+      <div class="mt-2.5 pt-2.5 border-t border-[var(--t-sep)] space-y-1.5 text-xs text-[var(--t-ink)] leading-relaxed">
         <div><strong>🔌 插座電壓：</strong>${esc(profile.travelTips.voltage)}</div>
         <div><strong>💵 小費文化：</strong>${esc(profile.travelTips.tipping)}</div>
         <div><strong>💡 在地提醒：</strong>${esc(profile.travelTips.localTip)}</div>
@@ -358,7 +412,7 @@ function renderItinerary() {
         const info = getCityInfo(ck);
         const w = ui.weatherByCity[`${profile.code}_${ck}`];
         if (!w) {
-          return `<div class="ios-card p-4 text-sm font-semibold text-[#57544E]">⏳ 正在取得「${esc(info.name)}」即時天氣...</div>`;
+          return `<div class="ios-card p-4 text-sm font-semibold text-[var(--t-muted)]">⏳ 正在取得「${esc(info.name)}」即時天氣...</div>`;
         }
         return `
           <div class="ios-card p-4 space-y-2.5">
@@ -366,18 +420,18 @@ function renderItinerary() {
               <div class="flex items-center gap-3">
                 <span class="text-4xl leading-none">${w.icon}</span>
                 <div>
-                  <div class="text-base font-extrabold text-[#1A1A18]">${esc(info.name)}天氣・${esc(w.condition)}</div>
-                  <div class="text-sm font-semibold text-[#57544E]">氣溫 ${w.temp}（${w.range}）｜體感 ${w.feelsLike}</div>
+                  <div class="text-base font-extrabold text-[var(--t-ink)]">${esc(info.name)}天氣・${esc(w.condition)}</div>
+                  <div class="text-sm font-semibold text-[var(--t-muted)]">氣溫 ${w.temp}（${w.range}）｜體感 ${w.feelsLike}</div>
                 </div>
               </div>
               <span class="shrink-0 text-xs px-2.5 py-1 rounded-full font-bold ${
-                w.rainProb >= 40 ? 'bg-[#FBEAE8] text-[#9E2E22]' : 'bg-[#E6F0E7] text-[#245937]'
+                w.rainProb >= 40 ? 'bg-[var(--t-danger-bg)] text-[var(--t-danger)]' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'
               }">
                 ${w.rainProb >= 40 ? `☔ ${w.rainProb}% 帶傘` : `☀️ ${w.rainProb}%`}
               </span>
             </div>
-            <div class="text-sm text-[#4A3810] bg-[#FAF2DE] p-3 rounded-xl leading-relaxed">
-              <strong class="text-[#4A3810]">🧥 穿衣提醒：</strong>${esc(w.advice)}
+            <div class="text-sm text-[var(--t-accent-text)] bg-[var(--t-accent-bg)] p-3 rounded-xl leading-relaxed">
+              <strong class="text-[var(--t-accent-text)]">🧥 穿衣提醒：</strong>${esc(w.advice)}
             </div>
           </div>`;
       }).join('')}
@@ -386,17 +440,17 @@ function renderItinerary() {
     <!-- Itinerary Header & Two Big Add Buttons (Spot vs Flight) -->
     <div class="pt-1 space-y-2.5">
       <div class="flex items-center justify-between px-1">
-        <h2 class="text-base font-extrabold text-[#1A1A18]">📍 ${day.date} 行程清單（${day.items.length} 項）</h2>
+        <h2 class="text-base font-extrabold text-[var(--t-ink)]">📍 ${day.date} 行程清單（${day.items.length} 項）</h2>
       </div>
 
       <div class="grid grid-cols-2 gap-2">
         <button data-action="toggle-add-spot" class="py-3.5 px-3 rounded-2xl text-sm font-extrabold transition shadow-sm ${
-          ui.showAddSpot ? 'bg-[#E6F0E7] text-[#245937] border border-[#3E7043]/40' : 'kyoto-btn-primary'
+          ui.showAddSpot ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)] border border-[var(--t-primary)]/40' : 'kyoto-btn-primary'
         }">
           ${ui.showAddSpot ? '✕ 收起表單' : '➕ 新增景點／餐廳'}
         </button>
         <button data-action="toggle-add-flight" class="py-3.5 px-3 rounded-2xl text-sm font-extrabold transition shadow-sm ${
-          ui.showAddFlight ? 'bg-[#E6F0E7] text-[#245937] border border-[#245937]/40' : 'kyoto-btn-deep'
+          ui.showAddFlight ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)] border border-[var(--t-deep)]' : 'kyoto-btn-deep'
         }">
           ${ui.showAddFlight ? '✕ 收起表單' : '✈️ 新增機場航班'}
         </button>
@@ -404,51 +458,51 @@ function renderItinerary() {
     </div>
 
     ${ui.showAddFlight ? `
-      <form id="addFlightForm" class="ios-card p-4 space-y-3 border-2 border-[#245937]/40">
-        <div class="text-base font-extrabold text-[#245937]">✈️ 新增航班資訊到第 ${day.dayNumber} 天</div>
+      <form id="addFlightForm" class="ios-card p-4 space-y-3 border-2 border-[var(--t-deep)]">
+        <div class="text-base font-extrabold text-[var(--t-tint-text)]">✈️ 新增航班資訊到第 ${day.dayNumber} 天</div>
 
         <div class="grid grid-cols-2 gap-2.5">
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">班機號碼（必填）</label>
+            <label class="block text-sm font-bold text-[var(--t-ink)]">班機號碼（必填）</label>
             <input name="flightNo" type="text" placeholder="例：BR198 / CI160" required class="w-full px-3 py-2.5 ios-input font-mono font-bold uppercase" />
           </div>
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">航空公司</label>
+            <label class="block text-sm font-bold text-[var(--t-ink)]">航空公司</label>
             <input name="airline" type="text" placeholder="例：長榮航空" class="w-full px-3 py-2.5 ios-input font-semibold" />
           </div>
         </div>
 
-        <div class="p-3 rounded-2xl bg-[#ECE8E0] space-y-2.5">
-          <div class="text-xs font-extrabold text-[#57544E]">🛫 出發機場資訊</div>
+        <div class="p-3 rounded-2xl bg-[var(--t-bg)] space-y-2.5">
+          <div class="text-xs font-extrabold text-[var(--t-muted)]">🛫 出發機場資訊</div>
           <div class="grid grid-cols-2 gap-2">
-            <input name="depAirport" type="text" value="TPE 桃園機場" placeholder="出發機場" required class="px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] text-sm font-bold text-[#1A1A18]" />
-            <input name="depTerminal" type="text" value="第 2 航廈" placeholder="出發航廈" class="px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] text-sm font-semibold text-[#1A1A18]" />
+            <input name="depAirport" type="text" value="TPE 桃園機場" placeholder="出發機場" required class="px-3 py-2 rounded-xl bg-[var(--t-card)] border border-[var(--t-sep)] text-sm font-bold text-[var(--t-ink)]" />
+            <input name="depTerminal" type="text" value="第 2 航廈" placeholder="出發航廈" class="px-3 py-2 rounded-xl bg-[var(--t-card)] border border-[var(--t-sep)] text-sm font-semibold text-[var(--t-ink)]" />
           </div>
           <div class="flex items-center gap-2">
-            <label class="text-sm font-bold text-[#57544E] shrink-0">起飛時間：</label>
-            <input name="depTime" type="text" value="08:50" required class="flex-1 px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] font-mono font-bold text-sm text-[#1A1A18]" />
+            <label class="text-sm font-bold text-[var(--t-muted)] shrink-0">起飛時間：</label>
+            <input name="depTime" type="text" value="08:50" required class="flex-1 px-3 py-2 rounded-xl bg-[var(--t-card)] border border-[var(--t-sep)] font-mono font-bold text-sm text-[var(--t-ink)]" />
           </div>
         </div>
 
-        <div class="p-3 rounded-2xl bg-[#ECE8E0] space-y-2.5">
-          <div class="text-xs font-extrabold text-[#57544E]">🛬 抵達機場資訊</div>
+        <div class="p-3 rounded-2xl bg-[var(--t-bg)] space-y-2.5">
+          <div class="text-xs font-extrabold text-[var(--t-muted)]">🛬 抵達機場資訊</div>
           <div class="grid grid-cols-2 gap-2">
-            <input name="arrAirport" type="text" value="${esc(profile.defaultArrAirport)}" placeholder="抵達機場" required class="px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] text-sm font-bold text-[#1A1A18]" />
-            <input name="arrTerminal" type="text" value="第 1 航廈" placeholder="抵達航廈" class="px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] text-sm font-semibold text-[#1A1A18]" />
+            <input name="arrAirport" type="text" value="${esc(profile.defaultArrAirport)}" placeholder="抵達機場" required class="px-3 py-2 rounded-xl bg-[var(--t-card)] border border-[var(--t-sep)] text-sm font-bold text-[var(--t-ink)]" />
+            <input name="arrTerminal" type="text" value="第 1 航廈" placeholder="抵達航廈" class="px-3 py-2 rounded-xl bg-[var(--t-card)] border border-[var(--t-sep)] text-sm font-semibold text-[var(--t-ink)]" />
           </div>
           <div class="flex items-center gap-2">
-            <label class="text-sm font-bold text-[#57544E] shrink-0">抵達時間：</label>
-            <input name="arrTime" type="text" value="13:15" required class="flex-1 px-3 py-2 rounded-xl bg-white border border-[rgba(26,26,24,0.12)] font-mono font-bold text-sm text-[#1A1A18]" />
+            <label class="text-sm font-bold text-[var(--t-muted)] shrink-0">抵達時間：</label>
+            <input name="arrTime" type="text" value="13:15" required class="flex-1 px-3 py-2 rounded-xl bg-[var(--t-card)] border border-[var(--t-sep)] font-mono font-bold text-sm text-[var(--t-ink)]" />
           </div>
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">訂位代號（選填）</label>
+            <label class="block text-sm font-bold text-[var(--t-ink)]">訂位代號（選填）</label>
             <input name="bookingRef" type="text" placeholder="例：ABC123" class="w-full px-3 py-2.5 ios-input font-mono font-bold uppercase" />
           </div>
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">飛行時間／備註</label>
+            <label class="block text-sm font-bold text-[var(--t-ink)]">飛行時間／備註</label>
             <input name="note" type="text" placeholder="例：提早 2.5 小時報到" class="w-full px-3 py-2.5 ios-input" />
           </div>
         </div>
@@ -460,12 +514,12 @@ function renderItinerary() {
     ` : ''}
 
     ${ui.showAddSpot ? `
-      <form id="addSpotForm" class="ios-card p-4 space-y-3 border-2 border-[#3E7043]/40">
-        <div class="text-base font-extrabold text-[#1A1A18]">➕ 新增地點到第 ${day.dayNumber} 天</div>
+      <form id="addSpotForm" class="ios-card p-4 space-y-3 border-2 border-[var(--t-primary)]/40">
+        <div class="text-base font-extrabold text-[var(--t-ink)]">➕ 新增地點到第 ${day.dayNumber} 天</div>
 
-        <div class="p-3 rounded-2xl bg-[#E6F0E7] space-y-2">
-          <div class="text-sm font-bold text-[#245937]">💡 導入 Google 地圖步驟：</div>
-          <p class="text-xs text-[#1A1A18] leading-relaxed">
+        <div class="p-3 rounded-2xl bg-[var(--t-tint)] space-y-2">
+          <div class="text-sm font-bold text-[var(--t-tint-text)]">💡 導入 Google 地圖步驟：</div>
+          <p class="text-xs text-[var(--t-ink)] leading-relaxed">
             點下方開啟 Google 地圖找好地點 → 按「分享 → 複製連結」→ 貼到下方連結欄，會自動帶入名稱並支援一鍵導航！
           </p>
           <a href="${googleMapsSearchInCity}" target="_blank" rel="noopener" class="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl kyoto-btn-primary text-sm font-bold">
@@ -474,22 +528,22 @@ function renderItinerary() {
         </div>
 
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">🔗 Google 地圖分享連結（選填）</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">🔗 Google 地圖分享連結（選填）</label>
           <input id="spotMapsUrlInput" name="mapsUrl" type="url" placeholder="貼上 Google 地圖連結" class="w-full px-3.5 py-2.5 ios-input" />
         </div>
 
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">🏷️ 地點名稱（必填）</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">🏷️ 地點名稱（必填）</label>
           <input id="spotTitleInput" name="title" type="text" placeholder="輸入景點、餐廳或商店街名稱" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
         </div>
 
         <div class="grid grid-cols-2 gap-2.5">
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">⏰ 預計時間</label>
+            <label class="block text-sm font-bold text-[var(--t-ink)]">⏰ 預計時間</label>
             <input name="time" type="text" value="15:00" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold" />
           </div>
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">📂 類別</label>
+            <label class="block text-sm font-bold text-[var(--t-ink)]">📂 類別</label>
             <select name="category" class="w-full px-3 py-2.5 ios-input font-bold">
               <option>景點</option><option>美食</option><option>購物</option><option>交通</option><option>住宿</option>
             </select>
@@ -497,18 +551,18 @@ function renderItinerary() {
         </div>
 
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">🚆 交通方式</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">🚆 交通方式</label>
           <input name="transport" type="text" value="大眾運輸或步行" class="w-full px-3.5 py-2.5 ios-input" />
         </div>
 
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">📝 提醒備註（選填）</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">📝 提醒備註（選填）</label>
           <input name="note" type="text" placeholder="預約編號、必吃必買提醒" class="w-full px-3.5 py-2.5 ios-input" />
         </div>
 
         <div class="space-y-2">
-          <label class="block text-sm font-bold text-[#1A1A18]">📷 景點照片／票券截圖（選填）</label>
-          <label class="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl bg-[#ECE8E0] border border-dashed border-[#3E7043]/50 text-sm font-bold text-[#245937] cursor-pointer">
+          <label class="block text-sm font-bold text-[var(--t-ink)]">📷 景點照片／票券截圖（選填）</label>
+          <label class="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl bg-[var(--t-bg)] border border-dashed border-[var(--t-primary)]/50 text-sm font-bold text-[var(--t-tint-text)] cursor-pointer">
             📷 拍照或從相簿選擇照片
             <input id="newSpotPhotoInput" type="file" accept="image/*" multiple class="hidden" />
           </label>
@@ -516,8 +570,8 @@ function renderItinerary() {
             <div class="flex gap-2 overflow-x-auto hide-scrollbar pt-1">
               ${ui.pendingSpotPhotos.map((src, pIdx) => `
                 <div class="relative shrink-0">
-                  <img src="${src}" class="w-20 h-20 rounded-xl object-cover border border-[rgba(26,26,24,0.12)]" />
-                  <button type="button" data-action="remove-pending-photo" data-pidx="${pIdx}" class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#9E2E22] text-white text-xs font-bold shadow">✕</button>
+                  <img src="${src}" class="w-20 h-20 rounded-xl object-cover border border-[var(--t-sep)]" />
+                  <button type="button" data-action="remove-pending-photo" data-pidx="${pIdx}" class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-[var(--t-danger)] text-white text-xs font-bold shadow">✕</button>
                 </div>
               `).join('')}
             </div>
@@ -533,7 +587,7 @@ function renderItinerary() {
     <!-- Itinerary Cards -->
     <div class="space-y-3">
       ${day.items.length === 0 ? `
-        <div class="ios-card p-6 text-center text-sm font-semibold text-[#57544E]">
+        <div class="ios-card p-6 text-center text-sm font-semibold text-[var(--t-muted)]">
           這一天還沒有安排景點，請點上方「➕ 新增景點／餐廳」或「✈️ 新增機場航班」加入！
         </div>
       ` : day.items.map((item, idx) => {
@@ -543,8 +597,8 @@ function renderItinerary() {
           const statusUrl = `https://www.google.com/search?q=${encodeURIComponent(flightNo + ' 航班動態')}`;
           const airportNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${fl.depAirport || ''} ${fl.depTerminal || ''}`)}&travelmode=transit`;
           return `
-            <article class="ios-card overflow-hidden border border-[rgba(36,89,55,0.28)]">
-              <div class="bg-[#245937] text-white px-4 py-2.5 flex items-center justify-between gap-2">
+            <article class="ios-card overflow-hidden border border-[var(--t-sep)]">
+              <div class="bg-[var(--t-deep)] text-white px-4 py-2.5 flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 font-extrabold text-sm">
                   <span>✈️</span>
                   <span class="font-mono text-base">${esc(fl.flightNo || '航班')}</span>
@@ -554,39 +608,39 @@ function renderItinerary() {
               </div>
 
               <div class="p-4 space-y-3">
-                <div class="grid grid-cols-3 items-center gap-2 bg-[#ECE8E0] p-3.5 rounded-2xl text-center">
+                <div class="grid grid-cols-3 items-center gap-2 bg-[var(--t-bg)] p-3.5 rounded-2xl text-center">
                   <div>
-                    <div class="text-xl font-extrabold font-mono text-[#1A1A18]">${esc(fl.depTime || item.time)}</div>
-                    <div class="text-sm font-extrabold text-[#1A1A18] mt-0.5">${esc(fl.depAirport || '出發機場')}</div>
-                    ${fl.depTerminal ? `<div class="text-xs font-bold text-[#245937] mt-0.5">${esc(fl.depTerminal)}</div>` : ''}
+                    <div class="text-xl font-extrabold font-mono text-[var(--t-ink)]">${esc(fl.depTime || item.time)}</div>
+                    <div class="text-sm font-extrabold text-[var(--t-ink)] mt-0.5">${esc(fl.depAirport || '出發機場')}</div>
+                    ${fl.depTerminal ? `<div class="text-xs font-bold text-[var(--t-tint-text)] mt-0.5">${esc(fl.depTerminal)}</div>` : ''}
                   </div>
                   <div class="flex flex-col items-center">
                     <span class="text-2xl">✈️</span>
-                    <span class="text-[11px] font-bold text-[#57544E] mt-0.5">${esc(item.transport || '直飛')}</span>
+                    <span class="text-[11px] font-bold text-[var(--t-muted)] mt-0.5">${esc(item.transport || '直飛')}</span>
                   </div>
                   <div>
-                    <div class="text-xl font-extrabold font-mono text-[#1A1A18]">${esc(fl.arrTime || '--:--')}</div>
-                    <div class="text-sm font-extrabold text-[#1A1A18] mt-0.5">${esc(fl.arrAirport || '抵達機場')}</div>
-                    ${fl.arrTerminal ? `<div class="text-xs font-bold text-[#245937] mt-0.5">${esc(fl.arrTerminal)}</div>` : ''}
+                    <div class="text-xl font-extrabold font-mono text-[var(--t-ink)]">${esc(fl.arrTime || '--:--')}</div>
+                    <div class="text-sm font-extrabold text-[var(--t-ink)] mt-0.5">${esc(fl.arrAirport || '抵達機場')}</div>
+                    ${fl.arrTerminal ? `<div class="text-xs font-bold text-[var(--t-tint-text)] mt-0.5">${esc(fl.arrTerminal)}</div>` : ''}
                   </div>
                 </div>
 
-                ${item.note ? `<div class="text-sm text-[#4A3810] bg-[#FAF2DE] px-3 py-2 rounded-xl">📝 提醒：${esc(item.note)}</div>` : ''}
+                ${item.note ? `<div class="text-sm text-[var(--t-accent-text)] bg-[var(--t-accent-bg)] px-3 py-2 rounded-xl">📝 提醒：${esc(item.note)}</div>` : ''}
 
                 <div class="space-y-2">
                   ${Array.isArray(item.photos) && item.photos.length > 0 ? `
                     <div class="flex gap-2.5 overflow-x-auto hide-scrollbar py-1">
                       ${item.photos.map((src, pIdx) => `
                         <div class="relative shrink-0">
-                          <button type="button" data-action="view-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="block rounded-2xl overflow-hidden border border-[rgba(26,26,24,0.12)] shadow-sm">
+                          <button type="button" data-action="view-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="block rounded-2xl overflow-hidden border border-[var(--t-sep)] shadow-sm">
                             <img src="${src}" alt="電子機票" class="w-24 h-24 object-cover" />
                           </button>
-                          <button type="button" data-action="delete-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#1A1A18]/85 text-white text-xs font-bold shadow">✕</button>
+                          <button type="button" data-action="delete-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-black/80 text-white text-xs font-bold shadow">✕</button>
                         </div>
                       `).join('')}
                     </div>
                   ` : ''}
-                  <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#ECE8E0] hover:bg-[#E2DDD3] text-[#1A1A18] text-sm font-bold cursor-pointer transition">
+                  <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[var(--t-bg)] hover:opacity-90 text-[var(--t-ink)] text-sm font-bold cursor-pointer transition">
                     📷 附加電子機票／登機證截圖
                     <input type="file" accept="image/*" multiple data-action="upload-spot-photo" data-id="${item.id}" class="hidden" />
                   </label>
@@ -597,10 +651,10 @@ function renderItinerary() {
                   <a href="${airportNavUrl}" target="_blank" rel="noopener" class="py-3 px-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold text-center">🧭 導航去機場</a>
                 </div>
 
-                <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-[rgba(26,26,24,0.08)]">
-                  <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[#ECE8E0] text-xs font-bold text-[#57544E]">▲ 往前移</button>
-                  <button data-action="move-spot" data-idx="${idx}" data-dir="1" class="py-2 rounded-xl bg-[#ECE8E0] text-xs font-bold text-[#57544E]">▼ 往後移</button>
-                  <button data-action="delete-spot" data-id="${item.id}" class="py-2 rounded-xl bg-[#FBEAE8] text-xs font-bold text-[#9E2E22]">🗑 刪除</button>
+                <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-[var(--t-sep)]">
+                  <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▲ 往前移</button>
+                  <button data-action="move-spot" data-idx="${idx}" data-dir="1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▼ 往後移</button>
+                  <button data-action="delete-spot" data-id="${item.id}" class="py-2 rounded-xl bg-[var(--t-danger-bg)] text-xs font-bold text-[var(--t-danger)]">🗑 刪除</button>
                 </div>
               </div>
             </article>`;
@@ -609,38 +663,38 @@ function renderItinerary() {
         const navUrl = buildSpotNavUrl(item, primaryCity.name);
         const viewUrl = buildSpotViewUrl(item, primaryCity.name);
         const extraNav = profile.extraNavEngine
-          ? `<a href="${profile.extraNavEngine.buildUrl(`${item.title} ${primaryCity.name}`)}" target="_blank" rel="noopener" class="flex items-center justify-center py-2.5 px-3 rounded-2xl bg-[#E6F0E7] text-[#245937] text-sm font-extrabold">🗺️ 用 ${esc(profile.extraNavEngine.name)} 找路 ↗</a>`
+          ? `<a href="${profile.extraNavEngine.buildUrl(`${item.title} ${primaryCity.name}`)}" target="_blank" rel="noopener" class="flex items-center justify-center py-2.5 px-3 rounded-2xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-sm font-extrabold">🗺️ 用 ${esc(profile.extraNavEngine.name)} 找路 ↗</a>`
           : '';
 
         return `
           <article class="ios-card p-4 space-y-3">
             <div class="space-y-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="font-mono text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937]">${esc(item.time)}</span>
-                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#ECE8E0] text-[#57544E]">${esc(item.category)}</span>
-                ${item.mapsUrl ? `<span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FAF2DE] text-[#5A4110]">已綁定地圖</span>` : ''}
+                <span class="font-mono text-sm font-extrabold px-2.5 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${esc(item.time)}</span>
+                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">${esc(item.category)}</span>
+                ${item.mapsUrl ? `<span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">已綁定地圖</span>` : ''}
               </div>
-              <h3 class="text-lg font-extrabold text-[#1A1A18] leading-snug pt-0.5">${esc(item.title)}</h3>
+              <h3 class="text-lg font-extrabold text-[var(--t-ink)] leading-snug pt-0.5">${esc(item.title)}</h3>
             </div>
 
-            <div class="text-sm font-semibold text-[#57544E]">🚆 交通：${esc(item.transport || '步行前往')}</div>
-            ${item.note ? `<div class="text-sm text-[#4A3810] bg-[#FAF2DE] px-3 py-2 rounded-xl">📝 備註：${esc(item.note)}</div>` : ''}
+            <div class="text-sm font-semibold text-[var(--t-muted)]">🚆 交通：${esc(item.transport || '步行前往')}</div>
+            ${item.note ? `<div class="text-sm text-[var(--t-accent-text)] bg-[var(--t-accent-bg)] px-3 py-2 rounded-xl">📝 備註：${esc(item.note)}</div>` : ''}
 
             <div class="space-y-2">
               ${Array.isArray(item.photos) && item.photos.length > 0 ? `
                 <div class="flex gap-2.5 overflow-x-auto hide-scrollbar py-1">
                   ${item.photos.map((src, pIdx) => `
                     <div class="relative shrink-0">
-                      <button type="button" data-action="view-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="block rounded-2xl overflow-hidden border border-[rgba(26,26,24,0.12)] shadow-sm">
+                      <button type="button" data-action="view-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="block rounded-2xl overflow-hidden border border-[var(--t-sep)] shadow-sm">
                         <img src="${src}" alt="${esc(item.title)}" class="w-24 h-24 object-cover" />
                       </button>
-                      <button type="button" data-action="delete-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-[#1A1A18]/85 text-white text-xs font-bold shadow" title="刪除照片">✕</button>
+                      <button type="button" data-action="delete-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-black/80 text-white text-xs font-bold shadow" title="刪除照片">✕</button>
                     </div>
                   `).join('')}
                 </div>
-                <div class="text-xs text-[#57544E]">👆 點選照片可放大檢視（適合看車票、飯店外觀）</div>
+                <div class="text-xs text-[var(--t-muted)]">👆 點選照片可放大檢視（適合看車票、飯店外觀）</div>
               ` : ''}
-              <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#ECE8E0] hover:bg-[#E2DDD3] text-[#1A1A18] text-sm font-bold cursor-pointer transition">
+              <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[var(--t-bg)] hover:opacity-90 text-[var(--t-ink)] text-sm font-bold cursor-pointer transition">
                 📷 新增照片到這個景點
                 <input type="file" accept="image/*" multiple data-action="upload-spot-photo" data-id="${item.id}" class="hidden" />
               </label>
@@ -650,16 +704,16 @@ function renderItinerary() {
               <a href="${navUrl}" target="_blank" rel="noopener" class="col-span-2 flex items-center justify-center gap-1.5 py-3 px-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">
                 🧭 Google 地圖導航
               </a>
-              <a href="${viewUrl}" target="_blank" rel="noopener" class="flex items-center justify-center py-3 px-2 rounded-2xl bg-[#ECE8E0] text-[#1A1A18] text-sm font-bold">
+              <a href="${viewUrl}" target="_blank" rel="noopener" class="flex items-center justify-center py-3 px-2 rounded-2xl bg-[var(--t-bg)] text-[var(--t-ink)] text-sm font-bold">
                 📍 看位置
               </a>
             </div>
             ${extraNav}
 
-            <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-[rgba(26,26,24,0.08)]">
-              <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[#ECE8E0] text-xs font-bold text-[#57544E]">▲ 往前移</button>
-              <button data-action="move-spot" data-idx="${idx}" data-dir="1" class="py-2 rounded-xl bg-[#ECE8E0] text-xs font-bold text-[#57544E]">▼ 往後移</button>
-              <button data-action="delete-spot" data-id="${item.id}" class="py-2 rounded-xl bg-[#FBEAE8] text-xs font-bold text-[#9E2E22]">🗑 刪除</button>
+            <div class="grid grid-cols-3 gap-2 pt-2.5 border-t border-[var(--t-sep)]">
+              <button data-action="move-spot" data-idx="${idx}" data-dir="-1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▲ 往前移</button>
+              <button data-action="move-spot" data-idx="${idx}" data-dir="1" class="py-2 rounded-xl bg-[var(--t-bg)] text-xs font-bold text-[var(--t-muted)]">▼ 往後移</button>
+              <button data-action="delete-spot" data-id="${item.id}" class="py-2 rounded-xl bg-[var(--t-danger-bg)] text-xs font-bold text-[var(--t-danger)]">🗑 刪除</button>
             </div>
           </article>`;
       }).join('')}
@@ -681,23 +735,23 @@ function renderShopping() {
   return `
     <section class="ios-card p-4 space-y-3">
       <div>
-        <h2 class="text-base font-extrabold text-[#1A1A18]">🔍 ${esc(profile.name)}商品售價搜尋（比價轉導）</h2>
-        <p class="text-sm text-[#57544E] mt-0.5">輸入商品名稱，直接前往當地比價網站確認售價</p>
+        <h2 class="text-base font-extrabold text-[var(--t-ink)]">🔍 ${esc(profile.name)}商品售價搜尋（比價轉導）</h2>
+        <p class="text-sm text-[var(--t-muted)] mt-0.5">輸入商品名稱，直接前往當地比價網站確認售價</p>
       </div>
 
       <div class="flex gap-2">
         <input id="priceKeywordInput" type="text" value="${esc(ui.priceKeyword)}" placeholder="輸入商品名稱" class="flex-1 px-3.5 py-2.5 ios-input font-semibold" />
-        ${ui.priceKeyword ? `<button data-action="clear-keyword" class="px-3.5 rounded-2xl bg-[#ECE8E0] text-[#57544E] text-sm font-bold">清除</button>` : ''}
+        ${ui.priceKeyword ? `<button data-action="clear-keyword" class="px-3.5 rounded-2xl bg-[var(--t-bg)] text-[var(--t-muted)] text-sm font-bold">清除</button>` : ''}
       </div>
 
       <div class="space-y-1.5">
-        <div class="text-xs font-bold text-[#57544E]">👉 ${esc(profile.name)}熱門必買快速點選：</div>
+        <div class="text-xs font-bold text-[var(--t-muted)]">👉 ${esc(profile.name)}熱門必買快速點選：</div>
         <div class="flex flex-wrap gap-2">
           ${(profile.quickKeywords || []).slice(0, 6).map((k) => {
             const isPicked = ui.priceKeyword.trim() === k.zh;
             return `
             <button data-action="pick-keyword" data-kw="${esc(k.zh)}" class="text-sm px-3 py-1.5 rounded-full font-bold transition ${
-              isPicked ? 'bg-[#FAF2DE] text-[#5A4110] border border-[#C49332]/40' : 'bg-[#ECE8E0] hover:bg-[#E2DDD3] text-[#1A1A18]'
+              isPicked ? 'bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] border border-[var(--t-accent-border)]' : 'bg-[var(--t-bg)] hover:opacity-90 text-[var(--t-ink)]'
             }">
               ${esc(k.zh)}
             </button>`;
@@ -706,10 +760,10 @@ function renderShopping() {
       </div>
 
       ${resolved.display ? `
-        <div class="p-3.5 rounded-2xl bg-[#ECE8E0] space-y-2.5">
+        <div class="p-3.5 rounded-2xl bg-[var(--t-bg)] space-y-2.5">
           <div class="text-sm">
-            <span class="text-[#57544E] font-semibold">搜尋關鍵字：</span>
-            <span class="font-extrabold text-[#245937]">${esc(resolved.local)}</span>
+            <span class="text-[var(--t-muted)] font-semibold">搜尋關鍵字：</span>
+            <span class="font-extrabold text-[var(--t-tint-text)]">${esc(resolved.local)}</span>
           </div>
           <button data-action="quick-add-from-search" class="w-full py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">
             ➕ 把「${esc(resolved.display)}」加入購買清單
@@ -717,12 +771,12 @@ function renderShopping() {
 
           <div class="space-y-2">
             ${profile.pricePlatforms.map((p) => `
-              <a href="${p.buildUrl(resolved.local)}" target="_blank" rel="noopener" class="flex items-center justify-between p-3 rounded-2xl bg-white border border-[rgba(26,26,24,0.08)] transition">
+              <a href="${p.buildUrl(resolved.local)}" target="_blank" rel="noopener" class="flex items-center justify-between p-3 rounded-2xl bg-[var(--t-card)] border border-[var(--t-sep)] transition">
                 <div>
-                  <div class="text-sm font-extrabold text-[#1A1A18]">${esc(p.name)}</div>
-                  <div class="text-xs text-[#57544E] mt-0.5">${esc(p.desc)}</div>
+                  <div class="text-sm font-extrabold text-[var(--t-ink)]">${esc(p.name)}</div>
+                  <div class="text-xs text-[var(--t-muted)] mt-0.5">${esc(p.desc)}</div>
                 </div>
-                <span class="shrink-0 ml-2 px-3 py-1.5 rounded-full bg-[#3E7043] text-white text-xs font-extrabold">查價 ↗</span>
+                <span class="shrink-0 ml-2 px-3 py-1.5 rounded-full bg-[var(--t-primary)] text-white text-xs font-extrabold">查價 ↗</span>
               </a>
             `).join('')}
           </div>
@@ -734,21 +788,21 @@ function renderShopping() {
     ${taxFreeThreshold > 0 ? `
       <section class="ios-card p-4 space-y-2">
         <div class="flex justify-between items-center text-sm font-bold">
-          <span class="text-[#1A1A18]">🏷️ 免稅／退稅門檻試算（滿 ${cur.symbol}${fmt(taxFreeThreshold)}）</span>
-          <span class="font-mono ${taxFreePending >= taxFreeThreshold ? 'text-[#245937]' : 'text-[#57544E]'}">
+          <span class="text-[var(--t-ink)]">🏷️ 免稅／退稅門檻試算（滿 ${cur.symbol}${fmt(taxFreeThreshold)}）</span>
+          <span class="font-mono ${taxFreePending >= taxFreeThreshold ? 'text-[var(--t-tint-text)]' : 'text-[var(--t-muted)]'}">
             ${taxFreePending >= taxFreeThreshold ? `已達標 ${cur.symbol}${fmt(taxFreePending)}` : `差 ${cur.symbol}${fmt(taxFreeThreshold - taxFreePending)}`}
           </span>
         </div>
-        <div class="h-3 rounded-full bg-[#ECE8E0] overflow-hidden">
-          <div class="h-full rounded-full ${taxFreePending >= taxFreeThreshold ? 'bg-[#3E7043]' : 'bg-[#C49332]'}" style="width:${taxFreePct}%"></div>
+        <div class="h-3 rounded-full bg-[var(--t-bg)] overflow-hidden">
+          <div class="h-full rounded-full ${taxFreePending >= taxFreeThreshold ? 'bg-[var(--t-primary)]' : 'bg-[var(--t-accent-text)]'}" style="width:${taxFreePct}%"></div>
         </div>
       </section>
     ` : ''}
 
     <div class="space-y-2.5">
-      <div class="px-1 text-base font-extrabold text-[#1A1A18]">🛍️ 購買清單（共 ${trip.shoppingList.length} 項）</div>
+      <div class="px-1 text-base font-extrabold text-[var(--t-ink)]">🛍️ 購買清單（共 ${trip.shoppingList.length} 項）</div>
       <button data-action="toggle-add-shopping" class="w-full py-3 rounded-2xl text-base font-extrabold transition ${
-        ui.showAddShopping ? 'bg-[#E6F0E7] text-[#245937] border border-[#3E7043]/40' : 'bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]'
+        ui.showAddShopping ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)] border border-[var(--t-primary)]/40' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]'
       }">
         ${ui.showAddShopping ? '✕ 取消新增' : '➕ 手動新增要買的商品'}
       </button>
@@ -757,16 +811,16 @@ function renderShopping() {
     ${ui.showAddShopping ? `
       <form id="addShoppingForm" class="ios-card p-4 space-y-3">
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">商品名稱（可註明幫誰買）</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">商品名稱（可註明幫誰買）</label>
           <input name="name" type="text" placeholder="輸入商品名稱" required class="w-full px-3.5 py-2.5 ios-input" />
         </div>
         <div class="grid grid-cols-2 gap-2.5">
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">預估${esc(cur.name)} (${esc(cur.symbol)})</label>
+            <label class="block text-sm font-bold text-[var(--t-ink)]">預估${esc(cur.name)} (${esc(cur.symbol)})</label>
             <input name="price" type="number" step="any" placeholder="100" required class="w-full px-3.5 py-2.5 ios-input font-mono" />
           </div>
           <div class="space-y-1">
-            <label class="block text-sm font-bold text-[#1A1A18]">預計店家</label>
+            <label class="block text-sm font-bold text-[var(--t-ink)]">預計店家</label>
             <input name="store" type="text" placeholder="當地藥妝／超市" class="w-full px-3.5 py-2.5 ios-input" />
           </div>
         </div>
@@ -775,7 +829,7 @@ function renderShopping() {
     ` : ''}
 
     <div class="space-y-3">
-      ${trip.shoppingList.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-semibold text-[#57544E]">目前沒有待買商品，可透過上方搜尋或手動新增。</div>` : ''}
+      ${trip.shoppingList.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-semibold text-[var(--t-muted)]">目前沒有待買商品，可透過上方搜尋或手動新增。</div>` : ''}
       ${trip.shoppingList.map((item) => {
         const kw = item.jpKeyword || resolveLocalKeyword(item.name).local;
         const p0 = profile.pricePlatforms[0];
@@ -783,28 +837,28 @@ function renderShopping() {
         return `
           <div class="ios-card p-4 space-y-3">
             <label class="flex items-start gap-3 cursor-pointer">
-              <input type="checkbox" data-action="toggle-bought" data-id="${item.id}" ${item.bought ? 'checked' : ''} class="mt-1 w-6 h-6 accent-[#3E7043] shrink-0" />
+              <input type="checkbox" data-action="toggle-bought" data-id="${item.id}" ${item.bought ? 'checked' : ''} class="mt-1 w-6 h-6 accent-[var(--t-primary)] shrink-0" />
               <div class="${item.bought ? 'line-through opacity-55' : ''} flex-1">
-                <div class="text-base font-extrabold text-[#1A1A18]">${esc(item.name)}</div>
-                <div class="text-sm font-semibold text-[#57544E] font-mono mt-0.5">
+                <div class="text-base font-extrabold text-[var(--t-ink)]">${esc(item.name)}</div>
+                <div class="text-sm font-semibold text-[var(--t-muted)] font-mono mt-0.5">
                   約 ${esc(cur.symbol)}${fmt(item.targetPriceJpy)}（台幣約 $${fmt(toTwd(item.targetPriceJpy))}）
                 </div>
-                <div class="text-xs text-[#57544E] mt-0.5">店家：${esc(item.store || '當地通路')} · 負責人：${esc(item.owner || '共同')}</div>
+                <div class="text-xs text-[var(--t-muted)] mt-0.5">店家：${esc(item.store || '當地通路')} · 負責人：${esc(item.owner || '共同')}</div>
               </div>
             </label>
 
-            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[rgba(26,26,24,0.08)]">
-              <a href="${p0.buildUrl(kw)}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[#E6F0E7] text-[#245937] text-xs font-bold text-center truncate px-2">🔍 ${esc(p0.name)} ↗</a>
-              <a href="${p1.buildUrl(kw)}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[#FAF2DE] text-[#5A4110] text-xs font-bold text-center truncate px-2">🔍 ${esc(p1.name)} ↗</a>
+            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--t-sep)]">
+              <a href="${p0.buildUrl(kw)}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-bold text-center truncate px-2">🔍 ${esc(p0.name)} ↗</a>
+              <a href="${p1.buildUrl(kw)}" target="_blank" rel="noopener" class="py-2 rounded-xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] text-xs font-bold text-center truncate px-2">🔍 ${esc(p1.name)} ↗</a>
             </div>
 
             <div class="flex items-center justify-between gap-2">
               ${item.bought && !item.transferred ? `
                 <button data-action="transfer-expense" data-id="${item.id}" class="flex-1 py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">💰 已買到！轉入記帳</button>
               ` : item.transferred ? `
-                <span class="text-sm text-[#245937] font-extrabold">✅ 已轉入旅遊記帳</span>
-              ` : `<span class="text-xs text-[#57544E]">買到後請打勾左上方方框</span>`}
-              <button data-action="delete-shopping" data-id="${item.id}" class="px-3 py-2 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑 刪除</button>
+                <span class="text-sm text-[var(--t-tint-text)] font-extrabold">✅ 已轉入旅遊記帳</span>
+              ` : `<span class="text-xs text-[var(--t-muted)]">買到後請打勾左上方方框</span>`}
+              <button data-action="delete-shopping" data-id="${item.id}" class="px-3 py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑 刪除</button>
             </div>
           </div>`;
       }).join('')}
@@ -827,33 +881,33 @@ function renderExpenses() {
     <!-- Multi-Currency Converter Card -->
     <section class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-base font-extrabold text-[#1A1A18]">💱 ${esc(cur.name)} ⇄ 台幣匯率計算</h2>
-        <button data-action="refresh-rate" class="text-xs px-3 py-1.5 rounded-full bg-[#E6F0E7] text-[#245937] font-bold">
+        <h2 class="text-base font-extrabold text-[var(--t-ink)]">💱 ${esc(cur.name)} ⇄ 台幣匯率計算</h2>
+        <button data-action="refresh-rate" class="text-xs px-3 py-1.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] font-bold">
           ↻ 更新即時匯率
         </button>
       </div>
 
-      <div class="flex items-center justify-between text-sm text-[#57544E] bg-[#ECE8E0] px-3.5 py-2.5 rounded-2xl">
-        <span class="font-bold text-[#1A1A18]">1 ${esc(cur.code)} = 台幣</span>
-        <input id="rateInput" type="number" step="0.0001" value="${trip.exchangeRate}" class="w-24 px-2.5 py-1 rounded-xl bg-white border border-[rgba(26,26,24,0.14)] text-[#1A1A18] font-mono font-extrabold text-right" />
+      <div class="flex items-center justify-between text-sm text-[var(--t-muted)] bg-[var(--t-bg)] px-3.5 py-2.5 rounded-2xl">
+        <span class="font-bold text-[var(--t-ink)]">1 ${esc(cur.code)} = 台幣</span>
+        <input id="rateInput" type="number" step="0.0001" value="${trip.exchangeRate}" class="w-24 px-2.5 py-1 rounded-xl bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)] font-mono font-extrabold text-right" />
       </div>
 
       <div class="grid grid-cols-2 gap-3">
         <div>
-          <label class="block text-sm font-bold text-[#57544E] mb-1">${profile.flag} ${esc(cur.name)} (${esc(cur.symbol)})</label>
+          <label class="block text-sm font-bold text-[var(--t-muted)] mb-1">${profile.flag} ${esc(cur.name)} (${esc(cur.symbol)})</label>
           <input id="convLocal" type="number" step="any" value="${defAmt}" class="w-full px-3.5 py-3 ios-input font-mono text-lg font-extrabold" />
         </div>
         <div>
-          <label class="block text-sm font-bold text-[#245937] mb-1">🇹🇼 台幣 ($)</label>
-          <input id="convTwd" type="number" step="any" value="${toTwd(defAmt)}" class="w-full px-3.5 py-3 rounded-[14px] border-[1.5px] border-[#3E7043]/30 bg-[#E6F0E7] text-[#245937] font-mono text-lg font-extrabold focus:outline-none focus:border-[#3E7043]" />
+          <label class="block text-sm font-bold text-[var(--t-tint-text)] mb-1">🇹🇼 台幣 ($)</label>
+          <input id="convTwd" type="number" step="any" value="${toTwd(defAmt)}" class="w-full px-3.5 py-3 rounded-[14px] border-[1.5px] border-[var(--t-primary)]/30 bg-[var(--t-tint)] text-[var(--t-tint-text)] font-mono text-lg font-extrabold focus:outline-none focus:border-[var(--t-primary)]" />
         </div>
       </div>
       ${tfRate > 0 ? `
-        <div id="taxFreeCalcText" class="text-sm font-bold text-[#4A3810] font-mono bg-[#FAF2DE] px-3.5 py-2 rounded-xl">
+        <div id="taxFreeCalcText" class="text-sm font-bold text-[var(--t-accent-text)] font-mono bg-[var(--t-accent-bg)] px-3.5 py-2 rounded-xl">
           退稅約 ${tfRate}% 參考價：${esc(cur.symbol)}${fmt(tfCalc)} ≈ 台幣 $${fmt(toTwd(tfCalc))}
         </div>
       ` : `
-        <div id="taxFreeCalcText" class="text-xs font-bold text-[#4A3810] bg-[#FAF2DE] px-3.5 py-2 rounded-xl">
+        <div id="taxFreeCalcText" class="text-xs font-bold text-[var(--t-accent-text)] bg-[var(--t-accent-bg)] px-3.5 py-2 rounded-xl">
           💡 提醒：${esc(profile.travelTips.tipping)}
         </div>
       `}
@@ -861,18 +915,18 @@ function renderExpenses() {
 
     <!-- Add Expense Form -->
     <form id="addExpenseForm" class="ios-card p-4 space-y-3">
-      <div class="text-base font-extrabold text-[#1A1A18]">➕ 記一筆花費</div>
+      <div class="text-base font-extrabold text-[var(--t-ink)]">➕ 記一筆花費</div>
       <div class="space-y-1">
-        <label class="block text-sm font-bold text-[#1A1A18]">花費項目</label>
+        <label class="block text-sm font-bold text-[var(--t-ink)]">花費項目</label>
         <input name="title" type="text" placeholder="例如：午餐、交通票、伴手禮" required class="w-full px-3.5 py-2.5 ios-input" />
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">${esc(cur.name)}金額 (${esc(cur.symbol)})</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">${esc(cur.name)}金額 (${esc(cur.symbol)})</label>
           <input name="amountJpy" type="number" step="any" placeholder="輸入金額" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold" />
         </div>
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">分類</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">分類</label>
           <select name="category" class="w-full px-3 py-2.5 ios-input font-bold">
             <option>美食</option><option>交通</option><option>購物</option><option>住宿</option><option>門票</option><option>伴手禮</option>
           </select>
@@ -880,23 +934,23 @@ function renderExpenses() {
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">付款方式</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">付款方式</label>
           <select name="payment" class="w-full px-3 py-2.5 ios-input font-bold">
             ${(profile.paymentOptions || ['現金', '信用卡']).map((pm) => `<option>${esc(pm)}</option>`).join('')}
           </select>
         </div>
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">誰先付錢？</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">誰先付錢？</label>
           <select name="paidBy" class="w-full px-3 py-2.5 ios-input font-bold">
             ${trip.members.map((m) => `<option value="${esc(m)}" ${m === trip.currentUser ? 'selected' : ''}>${esc(m)}</option>`).join('')}
           </select>
         </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2 text-sm font-bold text-[#1A1A18] pt-1">
+      <div class="flex flex-wrap items-center gap-2 text-sm font-bold text-[var(--t-ink)] pt-1">
         <span>一起分攤：</span>
         ${trip.members.map((m) => `
-          <label class="flex items-center gap-1.5 cursor-pointer bg-[#ECE8E0] px-3 py-1.5 rounded-full">
-            <input type="checkbox" name="splitBetween" value="${esc(m)}" checked class="w-5 h-5 accent-[#3E7043]" />
+          <label class="flex items-center gap-1.5 cursor-pointer bg-[var(--t-bg)] px-3 py-1.5 rounded-full">
+            <input type="checkbox" name="splitBetween" value="${esc(m)}" checked class="w-5 h-5 accent-[var(--t-primary)]" />
             <span>${esc(m)}</span>
           </label>
         `).join('')}
@@ -907,45 +961,45 @@ function renderExpenses() {
     <!-- Budget & Split Settlement -->
     <section class="ios-card p-4 space-y-3">
       <div class="space-y-1">
-        <div class="text-sm font-bold text-[#57544E]">本趟累計總花費（預算 ${esc(cur.symbol)}${fmt(trip.budgetJpy)}）</div>
-        <div class="text-xl font-extrabold font-mono text-[#1A1A18]">
-          ${esc(cur.symbol)}${fmt(totalAmt)} <span class="text-base text-[#3E7043]">（台幣 $${fmt(toTwd(totalAmt))}）</span>
+        <div class="text-sm font-bold text-[var(--t-muted)]">本趟累計總花費（預算 ${esc(cur.symbol)}${fmt(trip.budgetJpy)}）</div>
+        <div class="text-xl font-extrabold font-mono text-[var(--t-ink)]">
+          ${esc(cur.symbol)}${fmt(totalAmt)} <span class="text-base text-[var(--t-primary)]">（台幣 $${fmt(toTwd(totalAmt))}）</span>
         </div>
       </div>
-      <div class="h-3 rounded-full bg-[#ECE8E0] overflow-hidden">
-        <div class="h-full rounded-full ${totalAmt > (trip.budgetJpy || 0) ? 'bg-[#9E2E22]' : 'bg-[#3E7043]'}" style="width:${budgetPct}%"></div>
+      <div class="h-3 rounded-full bg-[var(--t-bg)] overflow-hidden">
+        <div class="h-full rounded-full ${totalAmt > (trip.budgetJpy || 0) ? 'bg-[var(--t-danger)]' : 'bg-[var(--t-primary)]'}" style="width:${budgetPct}%"></div>
       </div>
 
       ${transfers.length > 0 ? `
-        <div class="pt-3 border-t border-[rgba(26,26,24,0.08)] space-y-2">
-          <div class="text-sm font-extrabold text-[#1A1A18]">🤝 旅伴分帳結算建議</div>
+        <div class="pt-3 border-t border-[var(--t-sep)] space-y-2">
+          <div class="text-sm font-extrabold text-[var(--t-ink)]">🤝 旅伴分帳結算建議</div>
           ${transfers.map((t) => `
-            <div class="flex justify-between items-center text-sm font-bold bg-[#FAF2DE] text-[#4A3810] px-3.5 py-2.5 rounded-xl">
+            <div class="flex justify-between items-center text-sm font-bold bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] px-3.5 py-2.5 rounded-xl">
               <span>${esc(t.from)} ➜ 給 ${esc(t.to)}</span>
-              <span class="font-mono text-[#245937]">${esc(cur.symbol)}${fmt(t.amountJpy)} (台幣$${fmt(toTwd(t.amountJpy))})</span>
+              <span class="font-mono text-[var(--t-tint-text)]">${esc(cur.symbol)}${fmt(t.amountJpy)} (台幣$${fmt(toTwd(t.amountJpy))})</span>
             </div>
           `).join('')}
         </div>
-      ` : `<div class="text-sm font-bold text-[#245937] pt-1">✅ 目前所有旅伴帳目已平衡</div>`}
+      ` : `<div class="text-sm font-bold text-[var(--t-tint-text)] pt-1">✅ 目前所有旅伴帳目已平衡</div>`}
     </section>
 
     <div class="space-y-2.5">
-      <div class="px-1 text-base font-extrabold text-[#1A1A18]">🧾 消費明細（${trip.expenses.length} 筆）</div>
-      ${trip.expenses.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-semibold text-[#57544E]">尚無花費紀錄。</div>` : ''}
+      <div class="px-1 text-base font-extrabold text-[var(--t-ink)]">🧾 消費明細（${trip.expenses.length} 筆）</div>
+      ${trip.expenses.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-semibold text-[var(--t-muted)]">尚無花費紀錄。</div>` : ''}
       ${trip.expenses.slice().reverse().map((e) => `
         <div class="ios-card p-3.5 flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <div class="text-base font-extrabold text-[#1A1A18] truncate">${esc(e.title)}</div>
-            <div class="text-xs font-semibold text-[#57544E] mt-0.5">
+            <div class="text-base font-extrabold text-[var(--t-ink)] truncate">${esc(e.title)}</div>
+            <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">
               ${esc(e.date)} · ${esc(e.category)} · ${esc(e.payment)} · ${esc(e.paidBy || '我')}先付
             </div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
             <div class="text-right font-mono">
-              <div class="text-sm font-extrabold text-[#1A1A18]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
-              <div class="text-xs font-bold text-[#57544E]">台幣$${fmt(toTwd(e.amountJpy))}</div>
+              <div class="text-sm font-extrabold text-[var(--t-ink)]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
+              <div class="text-xs font-bold text-[var(--t-muted)]">台幣$${fmt(toTwd(e.amountJpy))}</div>
             </div>
-            <button data-action="delete-expense" data-id="${e.id}" class="px-2.5 py-2 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑</button>
+            <button data-action="delete-expense" data-id="${e.id}" class="px-2.5 py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑</button>
           </div>
         </div>
       `).join('')}
@@ -979,7 +1033,7 @@ function renderNearby() {
       <div class="flex gap-2 overflow-x-auto hide-scrollbar">
         ${dayCities.map((ck) => `
           <button data-action="select-nearby-city" data-city="${esc(ck)}" class="shrink-0 px-4 py-2 rounded-full text-sm font-bold transition ${
-            ck === activeCityKey ? 'bg-[#3E7043] text-white' : 'bg-white border border-[rgba(26,26,24,0.10)] text-[#1A1A18]'
+            ck === activeCityKey ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
           }">📍 ${esc(getCityInfo(ck).name)}</button>
         `).join('')}
       </div>
@@ -987,12 +1041,12 @@ function renderNearby() {
 
     <section class="ios-card p-4 space-y-3">
       <div>
-        <h2 class="text-base font-extrabold text-[#1A1A18]">📍 Google 地圖找附近店家（${esc(cityInfo.name)}）</h2>
-        <p class="text-sm text-[#57544E] mt-0.5">點擊下方直接開啟 Google 地圖看附近評價並導航</p>
+        <h2 class="text-base font-extrabold text-[var(--t-ink)]">📍 Google 地圖找附近店家（${esc(cityInfo.name)}）</h2>
+        <p class="text-sm text-[var(--t-muted)] mt-0.5">點擊下方直接開啟 Google 地圖看附近評價並導航</p>
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         ${quickMaps.map((m) => `
-          <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.q)}" target="_blank" rel="noopener" class="py-3 px-3 rounded-2xl bg-[#E6F0E7] text-[#245937] text-sm font-extrabold text-center transition">
+          <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.q)}" target="_blank" rel="noopener" class="py-3 px-3 rounded-2xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-sm font-extrabold text-center transition">
             ${m.label} ↗
           </a>
         `).join('')}
@@ -1002,46 +1056,46 @@ function renderNearby() {
     ${cityList.length > 0 ? `
       <div class="space-y-2">
         <div class="flex items-center justify-between px-1">
-          <span class="text-base font-extrabold text-[#1A1A18]">⭐ 精選推薦地點</span>
-          <label class="flex items-center gap-2 text-sm font-bold text-[#1A1A18] cursor-pointer bg-white px-3 py-1.5 rounded-full border border-[rgba(26,26,24,0.10)]">
-            <input id="openOnlyCheckbox" type="checkbox" ${ui.nearbyOpenOnly ? 'checked' : ''} class="w-5 h-5 accent-[#3E7043]" />
+          <span class="text-base font-extrabold text-[var(--t-ink)]">⭐ 精選推薦地點</span>
+          <label class="flex items-center gap-2 text-sm font-bold text-[var(--t-ink)] cursor-pointer bg-[var(--t-card)] px-3 py-1.5 rounded-full border border-[var(--t-sep)]">
+            <input id="openOnlyCheckbox" type="checkbox" ${ui.nearbyOpenOnly ? 'checked' : ''} class="w-5 h-5 accent-[var(--t-primary)]" />
             只看營業中
           </label>
         </div>
         <div class="flex gap-2 overflow-x-auto hide-scrollbar">
           ${['全部', '餐廳', '咖啡', '藥妝', '景點'].map((cat) => `
             <button data-action="nearby-filter" data-cat="${cat}" class="shrink-0 px-4 py-2 rounded-full text-sm font-bold transition ${
-              ui.nearbyFilter === cat ? 'bg-[#3E7043] text-white' : 'bg-white border border-[rgba(26,26,24,0.10)] text-[#1A1A18]'
+              ui.nearbyFilter === cat ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
             }">${cat}</button>
           `).join('')}
         </div>
       </div>
 
       <div class="space-y-3">
-        ${filtered.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-bold text-[#57544E]">沒有符合條件的地點，可取消「只看營業中」勾選。</div>` : ''}
+        ${filtered.length === 0 ? `<div class="ios-card p-6 text-center text-sm font-bold text-[var(--t-muted)]">沒有符合條件的地點，可取消「只看營業中」勾選。</div>` : ''}
         ${filtered.map((p) => {
           const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${p.name} ${cityInfo.name} ${profile.mapQuery}`.trim())}&travelmode=walking`;
           return `
             <div class="ios-card p-4 space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <div class="text-base font-extrabold text-[#1A1A18]">${esc(p.name)}</div>
-                  <div class="text-sm font-semibold text-[#57544E] mt-1">⭐ ${p.rating} 分 · 🚶 走路約 ${p.walkMin} 分鐘（${p.distance}）</div>
-                  <div class="text-xs font-semibold text-[#57544E] mt-0.5">消費參考：${esc(p.price)} · #${esc(p.tag)}</div>
+                  <div class="text-base font-extrabold text-[var(--t-ink)]">${esc(p.name)}</div>
+                  <div class="text-sm font-semibold text-[var(--t-muted)] mt-1">⭐ ${p.rating} 分 · 🚶 走路約 ${p.walkMin} 分鐘（${p.distance}）</div>
+                  <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">消費參考：${esc(p.price)} · #${esc(p.tag)}</div>
                 </div>
                 <span class="shrink-0 text-xs font-extrabold px-2.5 py-1 rounded-full ${
-                  p.openNow ? 'bg-[#E6F0E7] text-[#245937]' : 'bg-[#FBEAE8] text-[#9E2E22]'
+                  p.openNow ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)]' : 'bg-[var(--t-danger-bg)] text-[var(--t-danger)]'
                 }">${p.openNow ? '營業中' : '已打烊'}</span>
               </div>
-              <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[rgba(26,26,24,0.08)]">
+              <div class="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--t-sep)]">
                 <a href="${navUrl}" target="_blank" rel="noopener" class="py-2.5 px-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold text-center">🧭 馬上導航去</a>
-                <button data-action="add-nearby-spot" data-id="${p.id}" data-city="${esc(activeCityKey)}" class="py-2.5 px-3 rounded-2xl bg-[#FAF2DE] text-[#5A4110] text-sm font-extrabold">➕ 加入第 ${day.dayNumber} 天</button>
+                <button data-action="add-nearby-spot" data-id="${p.id}" data-city="${esc(activeCityKey)}" class="py-2.5 px-3 rounded-2xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] text-sm font-extrabold">➕ 加入第 ${day.dayNumber} 天</button>
               </div>
             </div>`;
         }).join('')}
       </div>
     ` : `
-      <div class="ios-card p-5 text-center text-sm text-[#57544E] font-semibold">
+      <div class="ios-card p-5 text-center text-sm text-[var(--t-muted)] font-semibold">
         這個城市可直接使用上方 Google 地圖快捷鍵搜尋附近高評價餐廳與商店！
       </div>
     `}
@@ -1063,27 +1117,27 @@ function renderTrips() {
     <!-- Saved Trips List -->
     <section class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-base font-extrabold text-[#1A1A18]">✈️ 我的所有旅程（共 ${workspace.trips.length} 趟）</h2>
+        <h2 class="text-base font-extrabold text-[var(--t-ink)]">✈️ 我的所有旅程（共 ${workspace.trips.length} 趟）</h2>
       </div>
-      <p class="text-xs font-semibold text-[#57544E]">點選任一趟旅程即可立即切換並查看每日行程、天氣與記帳。</p>
+      <p class="text-xs font-semibold text-[var(--t-muted)]">點選任一趟旅程即可立即切換並查看每日行程、天氣與記帳。</p>
       <div class="space-y-2.5">
         ${workspace.trips.map((t) => {
           const isCur = t.id === workspace.activeTripId;
           const tp = getCountryProfile(t.countryCode || 'JP');
           const totalSpots = (t.days || []).reduce((sum, d) => sum + (d.items?.length || 0), 0);
           return `
-            <div class="flex items-center justify-between gap-2 p-3.5 rounded-2xl transition ${isCur ? 'bg-[#E6F0E7] border-2 border-[#3E7043]/50 shadow-sm' : 'bg-[#ECE8E0] border border-transparent'}">
+            <div class="flex items-center justify-between gap-2 p-3.5 rounded-2xl transition ${isCur ? 'bg-[var(--t-tint)] border-2 border-[var(--t-primary)]/50 shadow-sm' : 'bg-[var(--t-bg)] border border-transparent'}">
               <button type="button" data-action="switch-trip" data-id="${t.id}" class="text-left flex-1 min-w-0">
                 <div class="flex items-center gap-1.5">
-                  <span class="text-base font-extrabold text-[#1A1A18] truncate">${tp.flag} ${esc(t.tripTitle)}</span>
-                  ${isCur ? `<span class="shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-[#3E7043] text-white font-bold">目前檢視</span>` : ''}
+                  <span class="text-base font-extrabold text-[var(--t-ink)] truncate">${tp.flag} ${esc(t.tripTitle)}</span>
+                  ${isCur ? `<span class="shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-[var(--t-primary)] text-white font-bold">目前檢視</span>` : ''}
                 </div>
-                <div class="text-xs font-semibold text-[#57544E] mt-1">
+                <div class="text-xs font-semibold text-[var(--t-muted)] mt-1">
                   📅 ${t.startDate} ～ ${t.endDate}（${t.days.length} 天 · ${totalSpots} 個行程 · ${esc(t.currencyCode || tp.currencyCode)}）
                 </div>
               </button>
               ${workspace.trips.length > 1 ? `
-                <button type="button" data-action="delete-trip" data-id="${t.id}" class="shrink-0 px-3 py-2 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑 刪除</button>
+                <button type="button" data-action="delete-trip" data-id="${t.id}" class="shrink-0 px-3 py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑 刪除</button>
               ` : ''}
             </div>`;
         }).join('')}
@@ -1092,28 +1146,28 @@ function renderTrips() {
 
     <!-- Edit Current Trip Dates, Title & Currency -->
     <form id="editCurrentTripForm" class="ios-card p-4 space-y-3">
-      <div class="text-base font-extrabold text-[#1A1A18]">✎ 修改目前旅程設定（${activeProfile.flag} ${esc(activeProfile.name)}）</div>
+      <div class="text-base font-extrabold text-[var(--t-ink)]">✎ 修改目前旅程設定（${activeProfile.flag} ${esc(activeProfile.name)}）</div>
       <div class="space-y-1">
-        <label class="block text-sm font-bold text-[#1A1A18]">旅程名稱</label>
+        <label class="block text-sm font-bold text-[var(--t-ink)]">旅程名稱</label>
         <input name="title" type="text" value="${esc(activeTrip.tripTitle)}" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">出發日期</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">出發日期</label>
           <input name="startDate" type="date" value="${activeTrip.startDate}" required class="w-full px-2.5 py-2.5 ios-input font-mono text-sm" />
         </div>
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">回程日期</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">回程日期</label>
           <input name="endDate" type="date" value="${activeTrip.endDate}" required class="w-full px-2.5 py-2.5 ios-input font-mono text-sm" />
         </div>
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">貨幣代碼</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">貨幣代碼</label>
           <input name="currencyCode" type="text" value="${esc(cur.code)}" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold uppercase" />
         </div>
         <div class="space-y-1">
-          <label class="block text-sm font-bold text-[#1A1A18]">總預算（${esc(cur.symbol)}）</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)]">總預算（${esc(cur.symbol)}）</label>
           <input name="budgetJpy" type="number" value="${activeTrip.budgetJpy}" required class="w-full px-3.5 py-2.5 ios-input font-mono font-bold" />
         </div>
       </div>
@@ -1122,29 +1176,29 @@ function renderTrips() {
 
     <!-- Create New Multi-Country Trip -->
     <form id="createTripForm" class="ios-card p-4 space-y-3">
-      <div class="text-base font-extrabold text-[#1A1A18]">➕ 建立全新旅程（支援多國）</div>
+      <div class="text-base font-extrabold text-[var(--t-ink)]">➕ 建立全新旅程（支援多國）</div>
       <div>
-        <label class="block text-sm font-bold text-[#1A1A18] mb-1">目的地國家（自動切換幣別、語系與緊急電話）</label>
+        <label class="block text-sm font-bold text-[var(--t-ink)] mb-1">目的地國家（自動切換幣別、語系與緊急電話）</label>
         <select id="newTripCountrySelect" name="countryCode" class="w-full px-3 py-2.5 ios-input font-bold">
           ${Object.values(COUNTRY_PROFILES).map((p) => `<option value="${p.code}">${p.flag} ${esc(p.name)}（${p.currencyCode} ${p.currencySymbol}）</option>`).join('')}
         </select>
       </div>
       <div class="space-y-1">
-        <label class="block text-sm font-bold text-[#1A1A18]">旅程名稱</label>
+        <label class="block text-sm font-bold text-[var(--t-ink)]">旅程名稱</label>
         <input name="title" type="text" placeholder="例如：2027 首爾賞櫻 5 天" required class="w-full px-3.5 py-2.5 ios-input" />
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div>
-          <label class="block text-sm font-bold text-[#1A1A18] mb-1">出發日</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)] mb-1">出發日</label>
           <input name="startDate" type="date" value="2027-04-01" required class="w-full px-2.5 py-2.5 ios-input font-mono text-sm" />
         </div>
         <div>
-          <label class="block text-sm font-bold text-[#1A1A18] mb-1">回程日</label>
+          <label class="block text-sm font-bold text-[var(--t-ink)] mb-1">回程日</label>
           <input name="endDate" type="date" value="2027-04-06" required class="w-full px-2.5 py-2.5 ios-input font-mono text-sm" />
         </div>
       </div>
       <div>
-        <label class="block text-sm font-bold text-[#1A1A18] mb-1">主要城市</label>
+        <label class="block text-sm font-bold text-[var(--t-ink)] mb-1">主要城市</label>
         <select id="newTripCitySelect" name="defaultCity" class="w-full px-3 py-2.5 ios-input font-bold">
           ${buildCountryCityOptionsHtml('JP')}
         </select>
@@ -1173,20 +1227,20 @@ function openCityPickerModal() {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🏙️ 第 ${day.dayNumber} 天城市設定（可多選）</h2>
-      <button id="closeModalBtn" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)]">🏙️ 第 ${day.dayNumber} 天城市設定（可多選）</h2>
+      <button id="closeModalBtn" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">完成</button>
     </div>
 
     <section class="ios-card p-4 space-y-3">
-      <p class="text-sm text-[#57544E]">點選這一天會去的城市（可同時勾選多個城市，當地即時天氣會一起顯示）：</p>
+      <p class="text-sm text-[var(--t-muted)]">點選這一天會去的城市（可同時勾選多個城市，當地即時天氣會一起顯示）：</p>
       <div class="flex flex-wrap gap-2">
         ${Object.entries(allCities).map(([key, info]) => {
           const selected = day.cities.includes(key);
           return `
             <button data-action="toggle-day-city" data-city="${esc(key)}" class="px-3.5 py-2 rounded-full text-sm font-bold border transition ${
               selected
-                ? 'bg-[#3E7043] text-white border-[#3E7043] shadow-sm'
-                : 'bg-[#ECE8E0] text-[#1A1A18] border-transparent'
+                ? 'bg-[var(--t-primary)] text-white border-[var(--t-primary)] shadow-sm'
+                : 'bg-[var(--t-bg)] text-[var(--t-ink)] border-transparent'
             }">
               ${selected ? '✓ ' : ''}${esc(info.name)}
             </button>`;
@@ -1195,8 +1249,8 @@ function openCityPickerModal() {
     </section>
 
     <form id="addCustomCityForm" class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 找不到想去的城市？自行新增全球城市</div>
-      <p class="text-xs text-[#57544E]">輸入全球任一城市或地名（如：江之島、慶州、清萊、蘇黎世、墨爾本），系統會自動定位並抓取當地天氣與時區。</p>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">➕ 找不到想去的城市？自行新增全球城市</div>
+      <p class="text-xs text-[var(--t-muted)]">輸入全球任一城市或地名（如：江之島、慶州、清萊、蘇黎世、墨爾本），系統會自動定位並抓取當地天氣與時區。</p>
       <div class="flex gap-2">
         <input name="cityName" type="text" placeholder="輸入城市或地區名稱" required class="flex-1 px-3.5 py-2.5 ios-input font-semibold" />
         <button type="submit" class="px-4 py-2.5 rounded-2xl kyoto-btn-primary text-sm font-extrabold shrink-0">新增</button>
@@ -1263,16 +1317,16 @@ function openCollabModal() {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">👥 共同編輯與同步</h2>
-      <button id="closeModalBtn" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)]">👥 共同編輯與同步</h2>
+      <button id="closeModalBtn" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">完成</button>
     </div>
 
     <div class="ios-card p-4 space-y-3">
-      <div class="text-sm font-extrabold text-[#1A1A18]">1. 目前是誰在編輯？</div>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">1. 目前是誰在編輯？</div>
       <div class="flex flex-wrap gap-2">
         ${trip.members.map((m) => `
           <button data-action="switch-user" data-member="${esc(m)}" class="text-sm px-3.5 py-2 rounded-full font-bold transition ${
-            trip.currentUser === m ? 'bg-[#3E7043] text-white' : 'bg-[#ECE8E0] text-[#1A1A18]'
+            trip.currentUser === m ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-bg)] text-[var(--t-ink)]'
           }">${esc(m)}${trip.currentUser === m ? '（目前）' : ''}</button>
         `).join('')}
       </div>
@@ -1283,13 +1337,13 @@ function openCollabModal() {
     </div>
 
     <div class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[#1A1A18]">2. 一鍵分享給家人（免帳號）</div>
-      <p class="text-xs text-[#57544E] leading-relaxed">點「複製分享連結」貼到 LINE 家庭群組，家人點開即可同步全部旅程與記帳。</p>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">2. 一鍵分享給家人（免帳號）</div>
+      <p class="text-xs text-[var(--t-muted)] leading-relaxed">點「複製分享連結」貼到 LINE 家庭群組，家人點開即可同步全部旅程與記帳。</p>
       <div class="grid grid-cols-2 gap-2">
         <button id="copyShareLinkBtn" class="py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">📋 複製連結</button>
-        <button id="exportJsonBtn" class="py-3 rounded-2xl bg-[#ECE8E0] text-[#1A1A18] text-sm font-bold">⬇ 匯出備份</button>
+        <button id="exportJsonBtn" class="py-3 rounded-2xl bg-[var(--t-bg)] text-[var(--t-ink)] text-sm font-bold">⬇ 匯出備份</button>
       </div>
-      <label class="block text-center py-2.5 rounded-2xl bg-[#ECE8E0] border border-dashed border-[rgba(26,26,24,0.25)] text-sm font-bold text-[#57544E] cursor-pointer">
+      <label class="block text-center py-2.5 rounded-2xl bg-[var(--t-bg)] border border-dashed border-[var(--t-sep)] text-sm font-bold text-[var(--t-muted)] cursor-pointer">
         ⬆ 匯入家人的備份檔
         <input id="importJsonInput" type="file" accept="application/json" class="hidden" />
       </label>
@@ -1297,8 +1351,8 @@ function openCollabModal() {
 
     <form id="cloudSyncForm" class="ios-card p-4 space-y-2.5">
       <div class="flex items-center justify-between">
-        <span class="text-sm font-extrabold text-[#1A1A18]">3. 雲端自動即時同步（選配 Supabase）</span>
-        <span class="text-xs font-bold ${collab.isCloudEnabled() ? 'text-[#245937]' : 'text-[#57544E]'}">${collab.isCloudEnabled() ? '● 已連線' : '未設定'}</span>
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">3. 雲端自動即時同步（選配 Supabase）</span>
+        <span class="text-xs font-bold ${collab.isCloudEnabled() ? 'text-[var(--t-tint-text)]' : 'text-[var(--t-muted)]'}">${collab.isCloudEnabled() ? '● 已連線' : '未設定'}</span>
       </div>
       <input name="roomId" type="text" value="${esc(cfg.roomId)}" placeholder="行程房號" class="w-full px-3 py-2 ios-input text-sm" />
       <input name="url" type="url" value="${esc(cfg.url)}" placeholder="Supabase Project URL" class="w-full px-3 py-2 ios-input text-sm" />
@@ -1420,15 +1474,15 @@ function openPhraseModal(activePhraseId = null) {
     box.innerHTML = `
       <div class="ios-sheet-handle"></div>
       <div class="flex items-center justify-between gap-2">
-        <button id="backToPhrasesBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">← 返回列表</button>
-        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18]">關閉</button>
+        <button id="backToPhrasesBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">← 返回列表</button>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]">關閉</button>
       </div>
 
       <div class="ios-card p-6 text-center space-y-4">
-        <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[#FAF2DE] text-[#4A3810]">${profile.flag} ${esc(ph.category)}・可直接出示給店員看</span>
-        <div class="text-3xl font-extrabold text-[#1A1A18] leading-snug tracking-wide py-2">${esc(ph.local)}</div>
-        <div class="text-sm font-semibold text-[#57544E]">${esc(ph.reading || '')}</div>
-        <div class="pt-3 border-t border-[rgba(26,26,24,0.10)] text-lg font-extrabold text-[#3E7043]">
+        <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">${profile.flag} ${esc(ph.category)}・可直接出示給店員看</span>
+        <div class="text-3xl font-extrabold text-[var(--t-ink)] leading-snug tracking-wide py-2">${esc(ph.local)}</div>
+        <div class="text-sm font-semibold text-[var(--t-muted)]">${esc(ph.reading || '')}</div>
+        <div class="pt-3 border-t border-[var(--t-sep)] text-lg font-extrabold text-[var(--t-primary)]">
           ${esc(ph.zh)}
         </div>
         <button id="speakPhraseBtn" type="button" class="w-full py-3.5 rounded-2xl kyoto-btn-primary text-base font-extrabold shadow-sm">
@@ -1452,30 +1506,30 @@ function openPhraseModal(activePhraseId = null) {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🗣️ ${profile.flag} ${esc(profile.phraseTitle)}</h2>
-      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)]">🗣️ ${profile.flag} ${esc(profile.phraseTitle)}</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">完成</button>
     </div>
-    <p class="text-xs font-semibold text-[#57544E]">點擊任一張卡片即可「超大字體全螢幕」出示給當地店員看，也支援語音朗讀。</p>
+    <p class="text-xs font-semibold text-[var(--t-muted)]">點擊任一張卡片即可「超大字體全螢幕」出示給當地店員看，也支援語音朗讀。</p>
 
     <div class="flex gap-1.5 overflow-x-auto hide-scrollbar pb-1">
       ${categories.map((cat) => `
         <button type="button" data-action="phrase-cat" data-cat="${cat}" class="shrink-0 px-3.5 py-2 rounded-full text-xs font-extrabold transition ${
           selectedPhraseCategory === cat
-            ? 'bg-[#3E7043] text-white'
-            : 'bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18]'
+            ? 'bg-[var(--t-primary)] text-white'
+            : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
         }">${cat}</button>
       `).join('')}
     </div>
 
     <div class="space-y-2.5">
       ${list.map((ph) => `
-        <button type="button" data-action="open-phrase-card" data-id="${ph.id}" class="w-full text-left ios-card p-4 hover:border-[#3E7043] active:scale-[0.99] transition space-y-1">
+        <button type="button" data-action="open-phrase-card" data-id="${ph.id}" class="w-full text-left ios-card p-4 hover:border-[var(--t-primary)] active:scale-[0.99] transition space-y-1">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-base font-extrabold text-[#1A1A18]">${esc(ph.zh)}</span>
-            <span class="shrink-0 text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937]">放大出示 ↗</span>
+            <span class="text-base font-extrabold text-[var(--t-ink)]">${esc(ph.zh)}</span>
+            <span class="shrink-0 text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">放大出示 ↗</span>
           </div>
-          <div class="text-base font-bold text-[#245937]">${esc(ph.local)}</div>
-          <div class="text-xs text-[#57544E]">${esc(ph.reading || '')}</div>
+          <div class="text-base font-bold text-[var(--t-tint-text)]">${esc(ph.local)}</div>
+          <div class="text-xs text-[var(--t-muted)]">${esc(ph.reading || '')}</div>
         </button>
       `).join('')}
     </div>
@@ -1509,32 +1563,32 @@ function openTicketsModal() {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🎟️ 常用票券與入境文件夾</h2>
-      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)]">🎟️ 常用票券與入境文件夾</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">完成</button>
     </div>
-    <p class="text-xs font-semibold text-[#57544E]">集中放電子入境 QR Code、簽證、交通票券或飯店確認單，過海關與進站時 1 秒放大出示。</p>
+    <p class="text-xs font-semibold text-[var(--t-muted)]">集中放電子入境 QR Code、簽證、交通票券或飯店確認單，過海關與進站時 1 秒放大出示。</p>
 
     <div class="space-y-3">
-      ${trip.tickets.length === 0 ? `<div class="ios-card p-5 text-center text-sm font-semibold text-[#57544E]">尚未加入任何票券，可在下方新增。</div>` : ''}
+      ${trip.tickets.length === 0 ? `<div class="ios-card p-5 text-center text-sm font-semibold text-[var(--t-muted)]">尚未加入任何票券，可在下方新增。</div>` : ''}
       ${trip.tickets.map((tk) => `
         <div class="ios-card p-4 space-y-2.5">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FAF2DE] text-[#4A3810]">${esc(tk.category || '票券')}</span>
-              <div class="text-base font-extrabold text-[#1A1A18] mt-1">${esc(tk.title)}</div>
-              ${tk.note ? `<div class="text-xs text-[#57544E] mt-0.5">📝 ${esc(tk.note)}</div>` : ''}
+              <span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">${esc(tk.category || '票券')}</span>
+              <div class="text-base font-extrabold text-[var(--t-ink)] mt-1">${esc(tk.title)}</div>
+              ${tk.note ? `<div class="text-xs text-[var(--t-muted)] mt-0.5">📝 ${esc(tk.note)}</div>` : ''}
             </div>
-            <button type="button" data-action="delete-ticket" data-id="${tk.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑</button>
+            <button type="button" data-action="delete-ticket" data-id="${tk.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑</button>
           </div>
 
           ${tk.image ? `
-            <button type="button" data-action="view-ticket-img" data-id="${tk.id}" class="w-full rounded-2xl overflow-hidden border border-[rgba(26,26,24,0.12)] bg-[#ECE8E0] block">
-              <img src="${tk.image}" alt="${esc(tk.title)}" class="w-full max-h-44 object-contain bg-white" />
-              <div class="py-2 text-sm font-extrabold text-white bg-[#3E7043] text-center">🔍 點此全螢幕放大出示</div>
+            <button type="button" data-action="view-ticket-img" data-id="${tk.id}" class="w-full rounded-2xl overflow-hidden border border-[var(--t-sep)] bg-[var(--t-bg)] block">
+              <img src="${tk.image}" alt="${esc(tk.title)}" class="w-full max-h-44 object-contain bg-[var(--t-card)]" />
+              <div class="py-2 text-sm font-extrabold text-white bg-[var(--t-primary)] text-center">🔍 點此全螢幕放大出示</div>
             </button>
           ` : ''}
 
-          <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#ECE8E0] hover:bg-[#E1DDD3] text-[#1A1A18] text-sm font-bold cursor-pointer transition">
+          <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[var(--t-bg)] hover:opacity-90 text-[var(--t-ink)] text-sm font-bold cursor-pointer transition">
             📷 ${tk.image ? '更換票券／QR Code 截圖' : '上傳票券／QR Code 截圖'}
             <input type="file" accept="image/*" data-action="upload-ticket-img" data-id="${tk.id}" class="hidden" />
           </label>
@@ -1543,7 +1597,7 @@ function openTicketsModal() {
     </div>
 
     <form id="addTicketForm" class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 新增常用票券／憑證</div>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">➕ 新增常用票券／憑證</div>
       <div class="grid grid-cols-3 gap-2">
         <input name="title" type="text" placeholder="例：電子簽證、車票" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
         <select name="category" class="px-2 py-2 ios-input text-xs font-bold">
@@ -1551,7 +1605,7 @@ function openTicketsModal() {
         </select>
       </div>
       <input name="note" type="text" placeholder="備註（訂位代號、有效日期等）" class="w-full px-3 py-2 ios-input text-sm" />
-      <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[#ECE8E0] border border-dashed border-[rgba(26,26,24,0.25)] text-sm font-bold text-[#3E7043] cursor-pointer">
+      <label class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[var(--t-bg)] border border-dashed border-[var(--t-sep)] text-sm font-bold text-[var(--t-primary)] cursor-pointer">
         📷 ${pendingTicketImage ? '已選取截圖（點此更換）' : '選擇截圖或照片（選填）'}
         <input id="newTicketImgInput" type="file" accept="image/*" class="hidden" />
       </label>
@@ -1647,23 +1701,23 @@ function openEmergencyModal(taxiHotelId = null) {
     box.innerHTML = `
       <div class="ios-sheet-handle"></div>
       <div class="flex items-center justify-between gap-2">
-        <button id="backToEmergencyBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">← 返回列表</button>
-        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18]">關閉</button>
+        <button id="backToEmergencyBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">← 返回列表</button>
+        <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]">關閉</button>
       </div>
 
-      <div class="ios-card p-5 space-y-4 border-2 border-[#9E2E22]/30">
-        <div class="text-center space-y-1.5 pb-3 border-b border-[rgba(26,26,24,0.10)]">
-          <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[#FBEAE8] text-[#9E2E22]">🚕 請直接拿給計程車司機看</span>
-          <div class="text-2xl font-extrabold text-[#1A1A18] leading-snug pt-1 whitespace-pre-line">${esc(profile.taxiHeaderLocal)}</div>
-          <div class="text-sm font-semibold text-[#57544E]">（${esc(profile.taxiHeaderZh)}）</div>
+      <div class="ios-card p-5 space-y-4 border-2 border-[var(--t-danger)]">
+        <div class="text-center space-y-1.5 pb-3 border-b border-[var(--t-sep)]">
+          <span class="inline-block text-xs font-extrabold px-3 py-1 rounded-full bg-[var(--t-danger-bg)] text-[var(--t-danger)]">🚕 請直接拿給計程車司機看</span>
+          <div class="text-2xl font-extrabold text-[var(--t-ink)] leading-snug pt-1 whitespace-pre-line">${esc(profile.taxiHeaderLocal)}</div>
+          <div class="text-sm font-semibold text-[var(--t-muted)]">（${esc(profile.taxiHeaderZh)}）</div>
         </div>
 
-        <div class="bg-[#FAF2DE] p-4 rounded-2xl space-y-2 text-center">
-          <div class="text-2xl font-extrabold text-[#1A1A18]">${esc(ht.jpName || ht.name)}</div>
-          ${ht.jpName && ht.name !== ht.jpName ? `<div class="text-sm font-bold text-[#57544E]">${esc(ht.name)}</div>` : ''}
-          <div class="text-lg font-extrabold text-[#245937] leading-snug pt-1">${esc(ht.address)}</div>
+        <div class="bg-[var(--t-accent-bg)] p-4 rounded-2xl space-y-2 text-center">
+          <div class="text-2xl font-extrabold text-[var(--t-ink)]">${esc(ht.jpName || ht.name)}</div>
+          ${ht.jpName && ht.name !== ht.jpName ? `<div class="text-sm font-bold text-[var(--t-muted)]">${esc(ht.name)}</div>` : ''}
+          <div class="text-lg font-extrabold text-[var(--t-tint-text)] leading-snug pt-1">${esc(ht.address)}</div>
           ${ht.phone ? `
-            <a href="tel:${esc(ht.phone)}" class="inline-block mt-1 px-4 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-base font-mono font-extrabold text-[#1A1A18]">
+            <a href="tel:${esc(ht.phone)}" class="inline-block mt-1 px-4 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-base font-mono font-extrabold text-[var(--t-ink)]">
               📞 ${esc(ht.phone)}
             </a>
           ` : ''}
@@ -1692,29 +1746,29 @@ function openEmergencyModal(taxiHotelId = null) {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🚕 ${profile.flag} 回飯店與緊急聯絡</h2>
-      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)]">🚕 ${profile.flag} 回飯店與緊急聯絡</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">完成</button>
     </div>
 
     <div class="space-y-3">
-      <div class="px-1 text-sm font-extrabold text-[#1A1A18]">🏨 住宿飯店計程車卡（走累或走散時點開給司機看）</div>
-      ${trip.hotels.length === 0 ? `<div class="ios-card p-4 text-center text-sm text-[#57544E]">尚未新增住宿飯店。</div>` : ''}
+      <div class="px-1 text-sm font-extrabold text-[var(--t-ink)]">🏨 住宿飯店計程車卡（走累或走散時點開給司機看）</div>
+      ${trip.hotels.length === 0 ? `<div class="ios-card p-4 text-center text-sm text-[var(--t-muted)]">尚未新增住宿飯店。</div>` : ''}
       ${trip.hotels.map((ht) => {
         const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${ht.jpName || ht.name} ${ht.address}`)}&travelmode=transit`;
         return `
           <div class="ios-card p-4 space-y-2.5">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
-                ${ht.dates ? `<span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FAF2DE] text-[#4A3810]">📅 ${esc(ht.dates)}</span>` : ''}
-                <div class="text-base font-extrabold text-[#1A1A18] mt-1">${esc(ht.name)}</div>
-                ${ht.jpName ? `<div class="text-sm font-bold text-[#245937]">${esc(ht.jpName)}</div>` : ''}
-                <div class="text-xs font-semibold text-[#57544E] mt-0.5">📍 ${esc(ht.address)}</div>
-                ${ht.phone ? `<div class="text-xs font-mono font-bold text-[#57544E] mt-0.5">📞 ${esc(ht.phone)}</div>` : ''}
+                ${ht.dates ? `<span class="inline-block text-xs font-bold px-2.5 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">📅 ${esc(ht.dates)}</span>` : ''}
+                <div class="text-base font-extrabold text-[var(--t-ink)] mt-1">${esc(ht.name)}</div>
+                ${ht.jpName ? `<div class="text-sm font-bold text-[var(--t-tint-text)]">${esc(ht.jpName)}</div>` : ''}
+                <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">📍 ${esc(ht.address)}</div>
+                ${ht.phone ? `<div class="text-xs font-mono font-bold text-[var(--t-muted)] mt-0.5">📞 ${esc(ht.phone)}</div>` : ''}
               </div>
-              <button type="button" data-action="delete-hotel" data-id="${ht.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑</button>
+              <button type="button" data-action="delete-hotel" data-id="${ht.id}" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑</button>
             </div>
             <div class="grid grid-cols-2 gap-2 pt-1">
-              <button type="button" data-action="show-taxi-card" data-id="${ht.id}" class="py-2.5 px-3 rounded-xl bg-[#9E2E22] text-white text-sm font-extrabold">
+              <button type="button" data-action="show-taxi-card" data-id="${ht.id}" class="py-2.5 px-3 rounded-xl bg-[var(--t-danger)] text-white text-sm font-extrabold">
                 🚕 放大給司機看
               </button>
               <a href="${navUrl}" target="_blank" rel="noopener" class="py-2.5 px-3 rounded-xl kyoto-btn-primary text-sm font-extrabold text-center">
@@ -1726,7 +1780,7 @@ function openEmergencyModal(taxiHotelId = null) {
     </div>
 
     <form id="addHotelForm" class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 新增住宿飯店</div>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">➕ 新增住宿飯店</div>
       <div class="grid grid-cols-2 gap-2">
         <input name="name" type="text" placeholder="中文名稱" required class="px-3 py-2 ios-input text-sm font-semibold" />
         <input name="dates" type="text" placeholder="日期（例：4/1–4/5）" class="px-3 py-2 ios-input text-sm" />
@@ -1737,23 +1791,23 @@ function openEmergencyModal(taxiHotelId = null) {
       <button type="submit" class="w-full py-2.5 rounded-2xl kyoto-btn-primary text-sm font-extrabold">✅ 加入住宿飯店</button>
     </form>
 
-    <section class="ios-card p-4 space-y-2.5 border border-[#9E2E22]/25">
-      <div class="text-sm font-extrabold text-[#9E2E22]">🆘 ${esc(profile.name)}緊急求助電話（點號碼直接撥打）</div>
+    <section class="ios-card p-4 space-y-2.5 border border-[var(--t-sep)]">
+      <div class="text-sm font-extrabold text-[var(--t-danger)]">🆘 ${esc(profile.name)}緊急求助電話（點號碼直接撥打）</div>
       <div class="space-y-2">
         ${emergencyNumbers.map((em) => `
-          <a href="tel:${em.num}" class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#ECE8E0] hover:bg-[#E1DDD3] transition">
+          <a href="tel:${em.num}" class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[var(--t-bg)] hover:opacity-90 transition">
             <div class="min-w-0">
-              <div class="text-sm font-extrabold text-[#1A1A18]">${em.icon} ${esc(em.label)}</div>
-              <div class="text-xs text-[#57544E]">${esc(em.desc)}</div>
+              <div class="text-sm font-extrabold text-[var(--t-ink)]">${em.icon} ${esc(em.label)}</div>
+              <div class="text-xs text-[var(--t-muted)]">${esc(em.desc)}</div>
             </div>
-            <span class="shrink-0 px-3 py-1.5 rounded-full bg-[#9E2E22] text-white font-mono text-xs font-extrabold">${esc(em.num)}</span>
+            <span class="shrink-0 px-3 py-1.5 rounded-full bg-[var(--t-danger)] text-white font-mono text-xs font-extrabold">${esc(em.num)}</span>
           </a>
         `).join('')}
       </div>
     </section>
 
     <form id="saveEmergencyNoteForm" class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[#1A1A18]">📋 家人緊急電話與旅平險備註</div>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">📋 家人緊急電話與旅平險備註</div>
       <input name="familyContact" type="text" value="${esc(trip.emergencyInfo.familyContact || '')}" placeholder="同行／台灣家人電話（例：兒子 0912-345-678）" class="w-full px-3 py-2 ios-input text-sm" />
       <input name="insuranceNote" type="text" value="${esc(trip.emergencyInfo.insuranceNote || '')}" placeholder="旅平險公司、保單號碼與 24H 救援專線" class="w-full px-3 py-2 ios-input text-sm" />
       <button type="submit" class="w-full py-2.5 rounded-2xl kyoto-btn-deep text-sm font-extrabold">💾 儲存個人緊急資訊</button>
@@ -1843,47 +1897,47 @@ function openPackingModal() {
   box.innerHTML = `
     <div class="ios-sheet-handle"></div>
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-lg font-extrabold text-[#1A1A18]">🧳 ${profile.flag} 出發前行李檢查清單</h2>
-      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043]">完成</button>
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)]">🧳 ${profile.flag} 出發前行李檢查清單</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">完成</button>
     </div>
 
     <section class="ios-card p-4 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-sm font-extrabold text-[#1A1A18]">
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">
           ${packedCount === total && total > 0 ? '🎉 全部行李已準備完成！' : `已備妥 ${packedCount} / ${total} 項`}
         </span>
-        <span class="font-mono text-sm font-extrabold text-[#245937]">${pct}%</span>
+        <span class="font-mono text-sm font-extrabold text-[var(--t-tint-text)]">${pct}%</span>
       </div>
-      <div class="h-3 rounded-full bg-[#ECE8E0] overflow-hidden">
-        <div class="h-full rounded-full bg-[#3E7043] transition-all" style="width:${pct}%"></div>
+      <div class="h-3 rounded-full bg-[var(--t-bg)] overflow-hidden">
+        <div class="h-full rounded-full bg-[var(--t-primary)] transition-all" style="width:${pct}%"></div>
       </div>
       <div class="flex items-center justify-between gap-2 pt-1">
         <div class="flex gap-1.5">
           ${['全部', '未備妥', '已備妥'].map((f) => `
             <button type="button" data-action="packing-filter" data-filter="${f}" class="px-3 py-1.5 rounded-full text-xs font-extrabold transition ${
-              packingFilter === f ? 'bg-[#3E7043] text-white' : 'bg-[#ECE8E0] text-[#1A1A18]'
+              packingFilter === f ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-bg)] text-[var(--t-ink)]'
             }">${f}</button>
           `).join('')}
         </div>
-        <button id="resetPackingBtn" type="button" class="text-xs font-bold text-[#9E2E22] px-2.5 py-1.5 rounded-full bg-[#FBEAE8]">↺ 重置勾選</button>
+        <button id="resetPackingBtn" type="button" class="text-xs font-bold text-[var(--t-danger)] px-2.5 py-1.5 rounded-full bg-[var(--t-danger-bg)]">↺ 重置勾選</button>
       </div>
     </section>
 
     <div class="space-y-3">
-      ${orderedCats.length === 0 ? `<div class="ios-card p-5 text-center text-sm font-semibold text-[#57544E]">這個篩選分類下沒有項目。</div>` : ''}
+      ${orderedCats.length === 0 ? `<div class="ios-card p-5 text-center text-sm font-semibold text-[var(--t-muted)]">這個篩選分類下沒有項目。</div>` : ''}
       ${orderedCats.map((cat) => `
         <section class="ios-card p-4 space-y-2.5">
-          <div class="text-sm font-extrabold text-[#245937] pb-1.5 border-b border-[rgba(26,26,24,0.08)]">
+          <div class="text-sm font-extrabold text-[var(--t-tint-text)] pb-1.5 border-b border-[var(--t-sep)]">
             📌 ${esc(cat)}（${grouped[cat].filter((i) => i.packed).length}/${grouped[cat].length}）
           </div>
           <div class="space-y-2">
             ${grouped[cat].map((item) => `
               <div class="flex items-center justify-between gap-2 py-1">
                 <label class="flex items-center gap-3 cursor-pointer flex-1 min-w-0">
-                  <input type="checkbox" data-action="toggle-packing" data-id="${item.id}" ${item.packed ? 'checked' : ''} class="w-6 h-6 accent-[#3E7043] shrink-0" />
-                  <span class="text-sm font-bold leading-snug ${item.packed ? 'line-through text-[#57544E] opacity-60' : 'text-[#1A1A18]'}">${esc(item.name)}</span>
+                  <input type="checkbox" data-action="toggle-packing" data-id="${item.id}" ${item.packed ? 'checked' : ''} class="w-6 h-6 accent-[var(--t-primary)] shrink-0" />
+                  <span class="text-sm font-bold leading-snug ${item.packed ? 'line-through text-[var(--t-muted)] opacity-60' : 'text-[var(--t-ink)]'}">${esc(item.name)}</span>
                 </label>
-                <button type="button" data-action="delete-packing" data-id="${item.id}" class="shrink-0 px-2.5 py-1 rounded-xl bg-[#FBEAE8] text-[#9E2E22] text-xs font-bold">🗑</button>
+                <button type="button" data-action="delete-packing" data-id="${item.id}" class="shrink-0 px-2.5 py-1 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">🗑</button>
               </div>
             `).join('')}
           </div>
@@ -1892,7 +1946,7 @@ function openPackingModal() {
     </div>
 
     <form id="addPackingForm" class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[#1A1A18]">➕ 自由新增攜帶物品</div>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">➕ 自由新增攜帶物品</div>
       <div class="grid grid-cols-3 gap-2">
         <input name="name" type="text" placeholder="例：萬用轉接頭、老花眼鏡" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
         <select name="category" class="px-2 py-2 ios-input text-xs font-bold">
@@ -1981,7 +2035,7 @@ function render() {
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     const active = btn.dataset.tab === ui.activeTab;
     btn.className = `nav-btn flex flex-col items-center justify-center py-2 rounded-[22px] text-xs font-extrabold transition active:scale-95 ${
-      active ? 'text-[#245937] bg-[#E6F0E7] shadow-sm' : 'text-[#57544E] hover:bg-black/[0.04]'
+      active ? 'text-[var(--t-tint-text)] bg-[var(--t-tint)] shadow-sm' : 'text-[var(--t-muted)] hover:bg-black/[0.04]'
     }`;
   });
 
@@ -2518,6 +2572,22 @@ document.getElementById('openPhraseBtn').onclick = () => openPhraseModal(null);
 document.getElementById('openTicketsBtn').onclick = openTicketsModal;
 document.getElementById('openEmergencyBtn').onclick = () => openEmergencyModal(null);
 document.getElementById('openPackingBtn').onclick = openPackingModal;
+
+// Tap the local clock pill to cycle Auto (by local day/night) -> Day -> Night preview
+document.getElementById('headerTimeStrip').onclick = () => {
+  const order = ['auto', 'day', 'night'];
+  const next = order[(order.indexOf(ui.themeOverride) + 1) % order.length];
+  ui.themeOverride = next;
+  localStorage.setItem(THEME_MODE_KEY, next);
+  const { pal } = applyDynamicTheme();
+  updateHeaderClock();
+  const label = next === 'auto'
+    ? `自動依當地時間切換（目前：${pal.name}）`
+    : next === 'day'
+      ? `☀️ 已切換日間主題（${pal.name}）`
+      : `🌙 已切換夜間主題（${pal.name}）`;
+  showToast(label);
+};
 
 document.getElementById('fontSizeToggleBtn').onclick = () => {
   ui.isXLargeFont = !ui.isXLargeFont;

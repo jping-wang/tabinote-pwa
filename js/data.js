@@ -1,7 +1,7 @@
 // Multi-Trip, Multi-Country & Multi-City Data Layer for TabiNote PWA
-import { COUNTRY_PROFILES, getCountryProfile, createPackingListForTrip } from './countries.js';
+import { COUNTRY_PROFILES, getCountryProfile, getThemePalette, createPackingListForTrip } from './countries.js';
 
-export { COUNTRY_PROFILES, getCountryProfile, createPackingListForTrip };
+export { COUNTRY_PROFILES, getCountryProfile, getThemePalette, createPackingListForTrip };
 
 export const JAPAN_CITIES = COUNTRY_PROFILES.JP.cities;
 export const PRICE_SEARCH_PLATFORMS = COUNTRY_PROFILES.JP.pricePlatforms;

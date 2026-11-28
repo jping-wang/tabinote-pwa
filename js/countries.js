@@ -600,6 +600,147 @@ export function getCountryProfile(countryCode = 'JP') {
   return COUNTRY_PROFILES[countryCode] || COUNTRY_PROFILES.JP;
 }
 
+// Country x Time-of-Day (Day 06:00-17:59 / Night 18:00-05:59) High-Contrast Theme Palettes
+export const COUNTRY_THEMES = {
+  JP: {
+    day: {
+      name: '京都和紙・日間',
+      scheme: 'light',
+      outerBg: '#DFDAD0', bg: '#ECE8E0', card: '#FFFFFF',
+      glassTop: 'rgba(236, 232, 224, 0.90)', floatingBar: 'rgba(255, 255, 255, 0.90)',
+      primary: '#3E7043', deep: '#245937', tint: '#E6F0E7', tintText: '#245937',
+      accentBg: '#FAF2DE', accentText: '#4A3810', accentBorder: 'rgba(196, 147, 50, 0.42)',
+      danger: '#9E2E22', dangerBg: '#FBEAE8',
+      ink: '#1A1A18', muted: '#57544E', inputBg: '#F5F2EC', sep: 'rgba(26, 26, 24, 0.12)'
+    },
+    night: {
+      name: '京都夜燈・夜間',
+      scheme: 'dark',
+      outerBg: '#101311', bg: '#171B18', card: '#222823',
+      glassTop: 'rgba(23, 27, 24, 0.90)', floatingBar: 'rgba(34, 40, 35, 0.92)',
+      primary: '#5B9A62', deep: '#35663C', tint: '#283A2B', tintText: '#CBEAD0',
+      accentBg: '#332B1D', accentText: '#F6DBA2', accentBorder: 'rgba(207, 160, 62, 0.45)',
+      danger: '#F07B70', dangerBg: '#3A2220',
+      ink: '#F5F2EB', muted: '#B8B4A9', inputBg: '#1B201C', sep: 'rgba(245, 242, 235, 0.14)'
+    }
+  },
+  KR: {
+    day: {
+      name: '韓紙青瓷・日間',
+      scheme: 'light',
+      outerBg: '#DCE4E9', bg: '#EAEFF2', card: '#FFFFFF',
+      glassTop: 'rgba(234, 239, 242, 0.90)', floatingBar: 'rgba(255, 255, 255, 0.90)',
+      primary: '#2B5B84', deep: '#1D3F5E', tint: '#E3EEF7', tintText: '#1D3F5E',
+      accentBg: '#FDF0E6', accentText: '#6B3410', accentBorder: 'rgba(212, 122, 66, 0.42)',
+      danger: '#B23A48', dangerBg: '#FCECEF',
+      ink: '#182026', muted: '#4E5D69', inputBg: '#F2F6F8', sep: 'rgba(24, 32, 38, 0.12)'
+    },
+    night: {
+      name: '首爾漢江・夜間',
+      scheme: 'dark',
+      outerBg: '#0D1218', bg: '#131A22', card: '#1D2733',
+      glassTop: 'rgba(19, 26, 34, 0.90)', floatingBar: 'rgba(29, 39, 51, 0.92)',
+      primary: '#5594C9', deep: '#2B5B84', tint: '#22364A', tintText: '#C8E4FB',
+      accentBg: '#35281E', accentText: '#F8CBA8', accentBorder: 'rgba(224, 142, 85, 0.45)',
+      danger: '#F2848E', dangerBg: '#3B2125',
+      ink: '#F2F6FA', muted: '#AEBDCB', inputBg: '#17202A', sep: 'rgba(242, 246, 250, 0.14)'
+    }
+  },
+  TH: {
+    day: {
+      name: '暹羅翡翠・日間',
+      scheme: 'light',
+      outerBg: '#E6DFCE', bg: '#F3EFE4', card: '#FFFFFF',
+      glassTop: 'rgba(243, 239, 228, 0.90)', floatingBar: 'rgba(255, 255, 255, 0.90)',
+      primary: '#1F6E5C', deep: '#144D40', tint: '#E0F2EE', tintText: '#144D40',
+      accentBg: '#FDF3D7', accentText: '#5E4208', accentBorder: 'rgba(212, 155, 39, 0.45)',
+      danger: '#A83232', dangerBg: '#FCEAEA',
+      ink: '#1E1B16', muted: '#5D5548', inputBg: '#F8F5EC', sep: 'rgba(30, 27, 22, 0.12)'
+    },
+    night: {
+      name: '曼谷夜市・夜間',
+      scheme: 'dark',
+      outerBg: '#0E1413', bg: '#141D1B', card: '#1E2B28',
+      glassTop: 'rgba(20, 29, 27, 0.90)', floatingBar: 'rgba(30, 43, 40, 0.92)',
+      primary: '#3FA38B', deep: '#1F6E5C', tint: '#213D36', tintText: '#C2F0E5',
+      accentBg: '#342B18', accentText: '#F8DF9D', accentBorder: 'rgba(224, 172, 58, 0.45)',
+      danger: '#F08080', dangerBg: '#3B2222',
+      ink: '#F5F2EA', muted: '#B4BEB9', inputBg: '#182320', sep: 'rgba(245, 242, 234, 0.14)'
+    }
+  },
+  SG: {
+    day: {
+      name: '獅城翠綠・日間',
+      scheme: 'light',
+      outerBg: '#DCE8E3', bg: '#EAF2EF', card: '#FFFFFF',
+      glassTop: 'rgba(234, 242, 239, 0.90)', floatingBar: 'rgba(255, 255, 255, 0.90)',
+      primary: '#0F766E', deep: '#115E59', tint: '#DCF2EF', tintText: '#115E59',
+      accentBg: '#FEF3DC', accentText: '#62400A', accentBorder: 'rgba(217, 138, 43, 0.45)',
+      danger: '#B43434', dangerBg: '#FDECEC',
+      ink: '#142220', muted: '#49615D', inputBg: '#F2F8F6', sep: 'rgba(20, 34, 32, 0.12)'
+    },
+    night: {
+      name: '濱海灣夜・夜間',
+      scheme: 'dark',
+      outerBg: '#0C1313', bg: '#121C1C', card: '#1B2A2A',
+      glassTop: 'rgba(18, 28, 28, 0.90)', floatingBar: 'rgba(27, 42, 42, 0.92)',
+      primary: '#35A79C', deep: '#0F766E', tint: '#1E3B39', tintText: '#C2F2EC',
+      accentBg: '#342A1B', accentText: '#F8DCA4', accentBorder: 'rgba(226, 157, 66, 0.45)',
+      danger: '#F08080', dangerBg: '#3B2222',
+      ink: '#F1F7F6', muted: '#A8BFBC', inputBg: '#162323', sep: 'rgba(241, 247, 246, 0.14)'
+    }
+  },
+  EU: {
+    day: {
+      name: '歐陸羊皮・日間',
+      scheme: 'light',
+      outerBg: '#E2DDD4', bg: '#EFECE6', card: '#FFFFFF',
+      glassTop: 'rgba(239, 236, 230, 0.90)', floatingBar: 'rgba(255, 255, 255, 0.90)',
+      primary: '#2F4875', deep: '#1E3256', tint: '#E5ECF7', tintText: '#1E3256',
+      accentBg: '#FBF1DC', accentText: '#593E0D', accentBorder: 'rgba(196, 143, 45, 0.45)',
+      danger: '#9E2A2B', dangerBg: '#FBEAEC',
+      ink: '#1A1D24', muted: '#545A68', inputBg: '#F6F4EF', sep: 'rgba(26, 29, 36, 0.12)'
+    },
+    night: {
+      name: '巴黎星夜・夜間',
+      scheme: 'dark',
+      outerBg: '#0E1018', bg: '#151822', card: '#202534',
+      glassTop: 'rgba(21, 24, 34, 0.90)', floatingBar: 'rgba(32, 37, 52, 0.92)',
+      primary: '#6386C4', deep: '#2F4875', tint: '#26334D', tintText: '#D0E0FA',
+      accentBg: '#332B1D', accentText: '#F5DBA3', accentBorder: 'rgba(214, 161, 62, 0.45)',
+      danger: '#F07C80', dangerBg: '#3A2124',
+      ink: '#F3F4F8', muted: '#B2B8C8', inputBg: '#1A1E2B', sep: 'rgba(243, 244, 248, 0.14)'
+    }
+  },
+  US: {
+    day: {
+      name: '美式丹寧・日間',
+      scheme: 'light',
+      outerBg: '#DEE4EC', bg: '#ECEFF3', card: '#FFFFFF',
+      glassTop: 'rgba(236, 239, 243, 0.90)', floatingBar: 'rgba(255, 255, 255, 0.90)',
+      primary: '#2B5082', deep: '#1D375C', tint: '#E4ECF7', tintText: '#1D375C',
+      accentBg: '#FBF2DF', accentText: '#5A3E0C', accentBorder: 'rgba(201, 139, 43, 0.45)',
+      danger: '#A82C2C', dangerBg: '#FCEAEA',
+      ink: '#171C24', muted: '#505A69', inputBg: '#F4F6F9', sep: 'rgba(23, 28, 36, 0.12)'
+    },
+    night: {
+      name: '都會星夜・夜間',
+      scheme: 'dark',
+      outerBg: '#0D1119', bg: '#141923', card: '#1E2635',
+      glassTop: 'rgba(20, 25, 35, 0.90)', floatingBar: 'rgba(30, 38, 53, 0.92)',
+      primary: '#5D8AD1', deep: '#2B5082', tint: '#24344E', tintText: '#CEE1FC',
+      accentBg: '#342B1D', accentText: '#F6DCA3', accentBorder: 'rgba(217, 158, 61, 0.45)',
+      danger: '#F07D7D', dangerBg: '#3A2222',
+      ink: '#F2F5FA', muted: '#B0BACB', inputBg: '#181F2C', sep: 'rgba(242, 245, 250, 0.14)'
+    }
+  }
+};
+
+export function getThemePalette(countryCode = 'JP', isNight = false) {
+  const entry = COUNTRY_THEMES[countryCode] || COUNTRY_THEMES.JP;
+  return isNight ? entry.night : entry.day;
+}
+
 // Season & Country-aware Packing Checklist
 export function createPackingListForTrip(countryCode = 'JP', startDate = '2026-12-15') {
   const profile = getCountryProfile(countryCode);

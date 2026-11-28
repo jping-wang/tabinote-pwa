@@ -1,18 +1,24 @@
-/* TabiNote PWA — Kyoto Washi (京まいこ葱) + iOS HIG + Senior-Friendly High Legibility */
+/* TabiNote PWA — Dynamic Country x Time-of-Day Theme Engine + Senior-Friendly High Legibility */
 :root {
   color-scheme: light;
-  --kyoto-bg: #ECE8E0;
-  --kyoto-card: #FFFFFF;
-  --kyoto-pine: #3E7043;
-  --kyoto-forest: #245937;
-  --kyoto-sage: #E6F0E7;
-  --kyoto-gold: #C49332;
-  --kyoto-gold-tint: #FAF2DE;
-  --kyoto-vermilion: #9E2E22;
-  --kyoto-vermilion-tint: #FBEAE8;
-  --kyoto-ink: #1A1A18;
-  --kyoto-muted: #57544E;
-  --kyoto-sep: rgba(26, 26, 24, 0.10);
+  --t-outer: #DFDAD0;
+  --t-bg: #ECE8E0;
+  --t-card: #FFFFFF;
+  --t-glass-top: rgba(236, 232, 224, 0.90);
+  --t-floating-bar: rgba(255, 255, 255, 0.90);
+  --t-primary: #3E7043;
+  --t-deep: #245937;
+  --t-tint: #E6F0E7;
+  --t-tint-text: #245937;
+  --t-accent-bg: #FAF2DE;
+  --t-accent-text: #4A3810;
+  --t-accent-border: rgba(196, 147, 50, 0.42);
+  --t-danger: #9E2E22;
+  --t-danger-bg: #FBEAE8;
+  --t-ink: #1A1A18;
+  --t-muted: #57544E;
+  --t-input-bg: #F5F2EC;
+  --t-sep: rgba(26, 26, 24, 0.12);
 }
 
 html {
@@ -25,76 +31,75 @@ html.font-xlarge {
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang TC", "Noto Sans TC", sans-serif;
-  background-color: #DFDAD0;
-  color: var(--kyoto-ink);
+  background-color: var(--t-outer);
+  color: var(--t-ink);
   -webkit-tap-highlight-color: transparent;
   line-height: 1.5;
+  transition: background-color 0.35s ease, color 0.35s ease;
 }
 
 .ios-grouped-bg {
-  background-color: var(--kyoto-bg);
+  background-color: var(--t-bg);
+  transition: background-color 0.35s ease;
 }
 
 .ios-card {
-  background-color: var(--kyoto-card);
+  background-color: var(--t-card);
   border-radius: 20px;
-  border: 1px solid var(--kyoto-sep);
-  box-shadow: 0 1px 3px rgba(26, 26, 24, 0.05);
+  border: 1px solid var(--t-sep);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  transition: background-color 0.35s ease, border-color 0.35s ease;
 }
 
 .ios-glass-top {
-  background-color: rgba(236, 232, 224, 0.90);
-  backdrop-filter: saturate(180%) blur(18px);
-  -webkit-backdrop-filter: saturate(180%) blur(18px);
-  border-bottom: 1px solid var(--kyoto-sep);
+  background-color: var(--t-glass-top);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--t-sep);
+  transition: background-color 0.35s ease, border-color 0.35s ease;
 }
 
 .ios-floating-tabbar {
-  background-color: rgba(255, 255, 255, 0.90);
-  backdrop-filter: saturate(200%) blur(22px);
-  -webkit-backdrop-filter: saturate(200%) blur(22px);
-  border: 1px solid rgba(26, 26, 24, 0.08);
-  box-shadow: 0 10px 28px rgba(26, 26, 24, 0.14), 0 2px 6px rgba(26, 26, 24, 0.08);
+  background-color: var(--t-floating-bar);
+  backdrop-filter: saturate(200%) blur(24px);
+  -webkit-backdrop-filter: saturate(200%) blur(24px);
+  border: 1px solid var(--t-sep);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
   bottom: max(0.9rem, calc(env(safe-area-inset-bottom) + 0.45rem));
+  transition: background-color 0.35s ease, border-color 0.35s ease;
 }
 
-.kyoto-btn-primary,
-.ios-btn-blue {
-  background-color: var(--kyoto-pine);
+.kyoto-btn-primary {
+  background-color: var(--t-primary);
   color: #FFFFFF;
 }
-.kyoto-btn-primary:active,
-.ios-btn-blue:active {
-  background-color: var(--kyoto-forest);
+.kyoto-btn-primary:active {
+  background-color: var(--t-deep);
 }
 
-.kyoto-btn-deep,
-.ios-btn-green {
-  background-color: var(--kyoto-forest);
+.kyoto-btn-deep {
+  background-color: var(--t-deep);
   color: #FFFFFF;
-}
-.kyoto-btn-deep:active,
-.ios-btn-green:active {
-  background-color: #1B442A;
 }
 
 .ios-input {
-  background-color: var(--kyoto-bg);
-  border: 1.5px solid rgba(26, 26, 24, 0.14);
+  background-color: var(--t-input-bg);
+  border: 1.5px solid var(--t-sep);
   border-radius: 14px;
-  color: var(--kyoto-ink);
+  color: var(--t-ink);
 }
 .ios-input:focus {
   outline: none;
-  border-color: var(--kyoto-pine);
-  background-color: #FFFFFF;
+  border-color: var(--t-primary);
+  background-color: var(--t-card);
 }
 
 .ios-sheet-handle {
   width: 40px;
   height: 5px;
   border-radius: 9999px;
-  background-color: rgba(26, 26, 24, 0.22);
+  background-color: var(--t-muted);
+  opacity: 0.35;
   margin: 0 auto 12px auto;
 }
 

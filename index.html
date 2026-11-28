@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>TabiNote 旅記 — 京都和紙風旅遊隨身助手</title>
-  <meta name="description" content="京都和紙風、長輩友善大字體多國旅遊 PWA：支援日本、韓國、泰國、新加坡、歐洲、美國與自訂國家；行程導航、即時天氣與時差、手指溝通卡、票券夾、回飯店計程車卡、購物比價與記帳分帳。" />
-  <meta name="theme-color" content="#ECE8E0" />
+  <title>TabiNote 旅記 — 多國旅遊隨身助手</title>
+  <meta name="description" content="依國家與當地早晚自動變換主題色系的長輩友善大字體多國旅遊 PWA：行程導航、即時天氣與時差、手指溝通卡、票券夾、回飯店計程車卡、購物比價與記帳分帳。" />
+  <meta id="themeColorMeta" name="theme-color" content="#ECE8E0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="TabiNote 旅記" />
@@ -18,30 +18,30 @@
 <body class="antialiased">
   <div class="min-h-dvh max-w-md mx-auto ios-grouped-bg shadow-2xl flex flex-col relative">
 
-    <!-- Kyoto Washi Translucent Top Header -->
+    <!-- Dynamic Theme Translucent Top Header -->
     <header class="sticky top-0 z-20 px-4 pt-3 pb-2.5 ios-glass-top space-y-2">
-      <!-- App Brand Row + Local/Taiwan Time Strip -->
+      <!-- App Brand Row + Local/Taiwan Time & Day/Night Toggle -->
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <img src="./icons/icon.svg" alt="TabiNote 旅記" class="w-7 h-7 rounded-lg shrink-0 shadow-sm border border-[rgba(26,26,24,0.12)]" />
-          <span class="font-extrabold text-sm tracking-tight text-[#1A1A18] truncate">TabiNote 旅記</span>
+          <img src="./icons/icon.svg" alt="TabiNote 旅記" class="w-7 h-7 rounded-lg shrink-0 shadow-sm border border-[var(--t-sep)]" />
+          <span class="font-extrabold text-sm tracking-tight text-[var(--t-ink)] truncate">TabiNote 旅記</span>
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0">
-          <span id="headerTimeStrip" class="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full bg-white/85 border border-[rgba(26,26,24,0.10)] text-[#57544E]"></span>
+          <button id="headerTimeStrip" type="button" title="點此切換：自動早晚／日間／夜間主題" class="text-[11px] font-mono font-bold px-2.5 py-1 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-muted)] active:scale-95 transition"></button>
           <button id="installPwaBtn" type="button" class="hidden shrink-0 text-xs px-3 py-1.5 rounded-full kyoto-btn-primary font-bold shadow-sm">
             📲 安裝
           </button>
         </div>
       </div>
 
-      <!-- Active Trip Banner (taps to open Trips tab) -->
+      <!-- Active Trip Banner -->
       <button id="openTripManagerBtn" type="button" class="w-full text-left min-w-0 group">
         <div class="flex items-center gap-1.5">
-          <span id="headerTripTitle" class="font-extrabold text-xl tracking-tight text-[#1A1A18] truncate">🇯🇵 2026 日本冬季 16 天</span>
-          <span class="text-xs px-2 py-0.5 rounded-full bg-[#E6F0E7] text-[#245937] font-bold shrink-0">管理 ↗</span>
+          <span id="headerTripTitle" class="font-extrabold text-xl tracking-tight text-[var(--t-ink)] truncate">🇯🇵 2026 日本冬季 16 天</span>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] font-bold shrink-0">管理 ↗</span>
         </div>
-        <div class="flex items-center gap-2 mt-0.5 text-sm font-semibold text-[#3E7043]">
+        <div class="flex items-center gap-2 mt-0.5 text-sm font-semibold text-[var(--t-primary)]">
           <span id="headerDateRange" class="truncate">📅 12/15–12/30（共 16 天）</span>
         </div>
       </button>
@@ -49,27 +49,27 @@
       <!-- Quick Pill Controls -->
       <div class="space-y-1.5">
         <div class="grid grid-cols-2 gap-1.5">
-          <button id="fontSizeToggleBtn" type="button" aria-pressed="false" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#1A1A18] text-sm font-bold shadow-sm active:scale-[0.98] transition">
+          <button id="fontSizeToggleBtn" type="button" aria-pressed="false" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)] text-sm font-bold shadow-sm active:scale-[0.98] transition">
             🔍 放大文字
           </button>
-          <button id="openCollabBtn" type="button" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-white border border-[rgba(26,26,24,0.12)] text-[#3E7043] text-sm font-bold shadow-sm active:scale-[0.98] transition">
+          <button id="openCollabBtn" type="button" class="flex items-center justify-center gap-1.5 py-2 px-3 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)] text-sm font-bold shadow-sm active:scale-[0.98] transition">
             👥 共同編輯
           </button>
         </div>
         <div class="grid grid-cols-4 gap-1.5">
-          <button id="openPhraseBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#FAF2DE] border border-[#C49332]/40 text-[#4A3810] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
+          <button id="openPhraseBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[var(--t-accent-bg)] border border-[var(--t-accent-border)] text-[var(--t-accent-text)] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
             <span class="text-base leading-none mb-0.5">🗣️</span>
             <span id="phraseBtnLabel">日語卡</span>
           </button>
-          <button id="openTicketsBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#E6F0E7] border border-[#3E7043]/30 text-[#245937] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
+          <button id="openTicketsBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[var(--t-tint)] border border-[var(--t-sep)] text-[var(--t-tint-text)] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
             <span class="text-base leading-none mb-0.5">🎟️</span>
             <span>票券夾</span>
           </button>
-          <button id="openEmergencyBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[#FBEAE8] border border-[#9E2E22]/30 text-[#9E2E22] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
+          <button id="openEmergencyBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[var(--t-danger-bg)] border border-[var(--t-sep)] text-[var(--t-danger)] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
             <span class="text-base leading-none mb-0.5">🚕</span>
             <span>回飯店</span>
           </button>
-          <button id="openPackingBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-white border border-[rgba(26,26,24,0.14)] text-[#245937] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
+          <button id="openPackingBtn" type="button" class="flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-tint-text)] text-xs font-extrabold shadow-sm active:scale-[0.98] transition leading-tight">
             <span class="text-base leading-none mb-0.5">🧳</span>
             <span>行李單</span>
           </button>
@@ -80,12 +80,12 @@
     <!-- Main Scrollable Grouped Content -->
     <main id="appMain" class="flex-1 p-4 pb-32 space-y-4 overflow-y-auto"></main>
 
-    <!-- Kyoto Ink Pill Toast -->
-    <div id="toast" class="hidden fixed bottom-28 left-1/2 -translate-x-1/2 z-40 max-w-sm w-[90%] px-4 py-3 rounded-full bg-[#1A1A18]/95 text-white text-sm font-bold text-center shadow-xl"></div>
+    <!-- Dynamic Pill Toast -->
+    <div id="toast" class="hidden fixed bottom-28 left-1/2 -translate-x-1/2 z-40 max-w-sm w-[90%] px-4 py-3 rounded-full bg-[var(--t-ink)] text-[var(--t-card)] text-sm font-bold text-center shadow-xl"></div>
 
     <!-- Bottom Sheet Modal -->
-    <div id="modalOverlay" class="hidden fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div id="modalContent" class="w-full max-w-md max-h-[88dvh] overflow-y-auto bg-[#ECE8E0] rounded-t-[28px] sm:rounded-[28px] px-4 pt-3 pb-6 space-y-4 shadow-2xl text-[#1A1A18]"></div>
+    <div id="modalOverlay" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div id="modalContent" class="w-full max-w-md max-h-[88dvh] overflow-y-auto bg-[var(--t-bg)] rounded-t-[28px] sm:rounded-[28px] px-4 pt-3 pb-6 space-y-4 shadow-2xl text-[var(--t-ink)] border-t border-[var(--t-sep)]"></div>
     </div>
 
     <!-- Floating Pill Tab Bar (5 tabs, Trips on far left) -->
