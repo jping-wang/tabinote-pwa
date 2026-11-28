@@ -1,5 +1,5 @@
-// TabiNote Service Worker — Offline-first static caching + Network-first API fallback
-const CACHE_NAME = 'tabinote-pwa-v13';
+// TabiNote Service Worker — Network-First Auto-Update (for iOS Home Screen PWA) + Offline Fallback
+const CACHE_NAME = 'tabinote-pwa-v14';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -15,7 +15,15 @@ const STATIC_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        STATIC_ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'reload' }))
+            .then((res) => (res.ok ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -29,35 +37,31 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+// Allow app UI to request immediate activation
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  const isSameOrigin = url.origin === self.location.origin;
 
-  // Network-first for external APIs (weather, exchange rate, CDN)
-  if (url.origin !== self.location.origin) {
-    event.respondWith(
-      fetch(request)
-        .then((res) => {
+  // Network-first for both same-origin app shell and external APIs:
+  // Always pulls newest GitHub Pages release when online; falls back to cache when offline.
+  event.respondWith(
+    fetch(isSameOrigin ? new Request(request, { cache: 'no-cache' }) : request)
+      .then((res) => {
+        if (res && res.ok) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          return res;
-        })
-        .catch(() => caches.match(request))
-    );
-    return;
-  }
-
-  // Cache-first for local app shell
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((res) => {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        }
         return res;
-      });
-    })
+      })
+      .catch(() => caches.match(request).then((cached) => cached || (request.mode === 'navigate' ? caches.match('./index.html') : undefined)))
   );
 });

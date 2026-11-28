@@ -14,6 +14,7 @@ import { CollabEngine, calculateSplitSettlements } from './collab.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
+const APP_VERSION = 'v14';
 
 // --- App UI State ---
 const ui = {
@@ -1205,6 +1206,17 @@ function renderTrips() {
       </div>
       <button type="submit" class="w-full py-3.5 rounded-2xl kyoto-btn-deep text-base font-extrabold shadow-sm">✨ 建立並切換到新旅程</button>
     </form>
+
+    <!-- PWA Version & Manual Update Check (for iPhone Home Screen App) -->
+    <section class="ios-card p-4 flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="text-sm font-extrabold text-[var(--t-ink)]">📲 App 版本：${APP_VERSION}</div>
+        <div class="text-xs text-[var(--t-muted)] mt-0.5">已啟用自動同步 GitHub 最新版（行程資料會完整保留）</div>
+      </div>
+      <button id="checkAppUpdateBtn" type="button" class="shrink-0 px-3.5 py-2 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold">
+        🔄 檢查更新
+      </button>
+    </section>
   `;
 }
 
@@ -2143,6 +2155,25 @@ function bindDynamicEvents() {
     };
   }
 
+  const checkUpdateBtn = document.getElementById('checkAppUpdateBtn');
+  if (checkUpdateBtn) {
+    checkUpdateBtn.onclick = async () => {
+      checkUpdateBtn.textContent = '更新中...';
+      try {
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg) await reg.update();
+        }
+      } catch (_) {}
+      showToast('🔄 正在載入最新 GitHub 版本...');
+      setTimeout(() => window.location.reload(), 400);
+    };
+  }
+
   main.querySelectorAll('[data-action="open-trip-manager"]').forEach((btn) => {
     btn.onclick = openTripManagerModal;
   });
@@ -2611,8 +2642,35 @@ window.addEventListener('beforeinstallprompt', (e) => {
 });
 
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  let reloadingForSwUpdate = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloadingForSwUpdate) return;
+    reloadingForSwUpdate = true;
+    window.location.reload();
+  });
+
+  window.addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      // Check for GitHub Pages updates whenever the iPhone PWA returns from background
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          reg.update().catch(() => {});
+        }
+      });
+      if (reg.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      reg.addEventListener('updatefound', () => {
+        const installing = reg.installing;
+        if (!installing) return;
+        installing.addEventListener('statechange', () => {
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+            installing.postMessage({ type: 'SKIP_WAITING' });
+          }
+        });
+      });
+    } catch (_) {}
   });
 }
 
