@@ -15,7 +15,7 @@ import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v18';
+const APP_VERSION = 'v19';
 
 // --- App UI State ---
 const ui = {
@@ -27,6 +27,7 @@ const ui = {
   addFormMode: 'spot', // 'spot' | 'flight'
   pendingSpotPhotos: [],
   showAddShopping: false,
+  shopScope: localStorage.getItem('tabinote_shop_scope_v1') || 'shared', // 'shared' | 'private'
   showAddExpense: false,
   showConverter: false,
   tripFormMode: null, // null | 'edit' | 'create'
@@ -176,6 +177,36 @@ function applyFontPreference() {
         : 'bg-[var(--t-card)] border-[var(--t-sep)] text-[var(--t-ink)]'
     }`;
   }
+}
+
+// --- Private Shopping (device-only, never synced / shared / exported) ---
+const PRIVATE_SHOP_KEY = 'tabinote_private_shopping_v1';
+function loadPrivateShopMap() {
+  try { return JSON.parse(localStorage.getItem(PRIVATE_SHOP_KEY) || '{}') || {}; } catch (_) { return {}; }
+}
+function getPrivateShopList() {
+  const map = loadPrivateShopMap();
+  const list = map[getActiveTrip().id];
+  return Array.isArray(list) ? list : [];
+}
+function savePrivateShopList(list) {
+  const map = loadPrivateShopMap();
+  map[getActiveTrip().id] = list;
+  try { localStorage.setItem(PRIVATE_SHOP_KEY, JSON.stringify(map)); } catch (_) { showToast('瀏覽器儲存空間已滿'); }
+}
+let privateShopCache = null;
+function isPrivateShop() { return ui.shopScope === 'private'; }
+function getShopList() {
+  if (isPrivateShop()) { if (!privateShopCache) privateShopCache = getPrivateShopList(); return privateShopCache; }
+  return getActiveTrip().shoppingList;
+}
+function setShopList(list) {
+  if (isPrivateShop()) privateShopCache = list;
+  else getActiveTrip().shoppingList = list;
+}
+function persistShop() {
+  if (isPrivateShop()) { savePrivateShopList(privateShopCache || []); render(); }
+  else persist();
 }
 
 function persist() {
@@ -694,9 +725,14 @@ function renderShopping() {
   const trip = getActiveTrip();
   const profile = getActiveProfile();
   const cur = getCurrency();
+  privateShopCache = null;
+  const shopList = getShopList();
+  const priv = isPrivateShop();
+  const sharedCount = trip.shoppingList.length;
+  const privateCount = getPrivateShopList().length;
   const resolved = resolveLocalKeyword(ui.priceKeyword);
   const taxFreeThreshold = profile.taxFreeThreshold || 0;
-  const taxFreePending = trip.shoppingList.filter((i) => i.taxFree && !i.bought).reduce((s, i) => s + (Number(i.targetPriceJpy) || 0), 0);
+  const taxFreePending = shopList.filter((i) => i.taxFree && !i.bought).reduce((s, i) => s + (Number(i.targetPriceJpy) || 0), 0);
   const taxFreePct = taxFreeThreshold > 0 ? Math.min(100, Math.round((taxFreePending / taxFreeThreshold) * 100)) : 0;
 
   return `
@@ -746,8 +782,14 @@ function renderShopping() {
       </section>
     ` : ''}
 
+    <div class="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[var(--t-card)] border border-[var(--t-sep)]">
+      <button data-action="shop-scope" data-scope="shared" class="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-extrabold ${!priv ? 'bg-[var(--t-primary)] text-white' : 'text-[var(--t-ink)]'}">${icon('users', 15)}<span>共享清單（${sharedCount}）</span></button>
+      <button data-action="shop-scope" data-scope="private" class="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-sm font-extrabold ${priv ? 'bg-[var(--t-primary)] text-white' : 'text-[var(--t-ink)]'}">${icon('lock', 15)}<span>私人清單（${privateCount}）</span></button>
+    </div>
+    ${priv ? `<div class="flex items-start gap-1.5 px-3 py-2 rounded-xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] text-xs font-bold leading-relaxed">${icon('lock', 14)}<span>只存在這支手機，不會同步、分享或出現在旅伴的清單中（換手機或清除瀏覽器資料會消失）。</span></div>` : ''}
+
     <div class="flex items-center justify-between px-0.5">
-      <h2 class="text-sm font-extrabold text-[var(--t-ink)]">購買清單（${trip.shoppingList.length}）</h2>
+      <h2 class="text-sm font-extrabold text-[var(--t-ink)]">${priv ? '私人購買清單' : '共享購買清單'}（${shopList.length}）</h2>
       <button data-action="toggle-add-shopping" class="inline-flex items-center gap-1 text-xs font-extrabold px-3.5 py-1.5 rounded-full kyoto-btn-primary">
         ${icon('plus', 14)}<span>${ui.showAddShopping ? '收起' : '新增商品'}</span>
       </button>
@@ -765,8 +807,8 @@ function renderShopping() {
     ` : ''}
 
     <div class="space-y-2.5">
-      ${trip.shoppingList.length === 0 ? `<div class="ios-card p-6 text-center text-sm text-[var(--t-muted)]">尚無待買商品。</div>` : ''}
-      ${trip.shoppingList.map((item) => {
+      ${shopList.length === 0 ? `<div class="ios-card p-6 text-center text-sm text-[var(--t-muted)]">${priv ? '尚無私人待買商品，例如送給旅伴的驚喜禮物。' : '尚無待買商品。'}</div>` : ''}
+      ${shopList.map((item) => {
         const kw = item.jpKeyword || resolveLocalKeyword(item.name).local;
         const p0 = profile.pricePlatforms[0];
         return `
@@ -786,7 +828,7 @@ function renderShopping() {
             <div class="flex items-center justify-between gap-2 pt-2 border-t border-[var(--t-sep)]">
               <a href="${p0.buildUrl(kw)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs font-bold text-[var(--t-primary)]">${icon('search', 13)}<span>${esc(p0.name)} 查價</span></a>
               <div class="flex items-center gap-1.5">
-                ${item.bought && !item.transferred ? `<button data-action="transfer-expense" data-id="${item.id}" class="px-3 py-1.5 rounded-xl kyoto-btn-primary text-xs font-extrabold">轉入記帳</button>` : item.transferred ? `<span class="text-xs font-bold text-[var(--t-tint-text)]">已記帳</span>` : ''}
+                ${priv ? '' : item.bought && !item.transferred ? `<button data-action="transfer-expense" data-id="${item.id}" class="px-3 py-1.5 rounded-xl kyoto-btn-primary text-xs font-extrabold">轉入記帳</button>` : item.transferred ? `<span class="text-xs font-bold text-[var(--t-tint-text)]">已記帳</span>` : ''}
                 <button data-action="delete-shopping" data-id="${item.id}" class="p-1.5 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
               </div>
             </div>
@@ -1963,7 +2005,7 @@ function openEditItemModal(type, id) {
   }
 
   if (type === 'shopping') {
-    const item = trip.shoppingList.find((i) => i.id === id); if (!item) return;
+    const item = getShopList().find((i) => i.id === id); if (!item) return;
     box.innerHTML = `
       <div class="ios-sheet-handle"></div>
       <div class="flex items-center justify-between"><h2 class="text-base font-extrabold">編輯商品</h2><button id="closeModalBtn" class="text-sm font-bold text-[var(--t-primary)]">取消</button></div>
@@ -1982,7 +2024,7 @@ function openEditItemModal(type, id) {
       e.preventDefault(); const fd = new FormData(e.target);
       item.name = (fd.get('name') || '').trim(); item.targetPriceJpy = Number(fd.get('price')) || 0;
       item.store = (fd.get('store') || '').trim(); item.owner = (fd.get('owner') || '').trim() || trip.currentUser;
-      modal.classList.add('hidden'); persist(); showToast('已更新商品');
+      modal.classList.add('hidden'); persistShop(); showToast('已更新商品');
     };
     return;
   }
@@ -2215,6 +2257,7 @@ function bindDynamicEvents() {
   main.querySelectorAll('[data-action="export-expenses-csv"]').forEach((btn) => { btn.onclick = exportExpensesCsv; });
 
   // Shopping handlers
+  main.querySelectorAll('[data-action="shop-scope"]').forEach((btn) => { btn.onclick = () => { ui.shopScope = btn.dataset.scope; privateShopCache = null; ui.showAddShopping = false; localStorage.setItem('tabinote_shop_scope_v1', ui.shopScope); render(); }; });
   const kwInput = document.getElementById('priceKeywordInput');
   if (kwInput) kwInput.oninput = () => { ui.priceKeyword = kwInput.value; render(); const n = document.getElementById('priceKeywordInput'); if (n) { n.focus(); n.setSelectionRange(ui.priceKeyword.length, ui.priceKeyword.length); } };
   main.querySelectorAll('[data-action="pick-keyword"]').forEach((btn) => { btn.onclick = () => { ui.priceKeyword = btn.dataset.kw; render(); }; });
@@ -2224,8 +2267,8 @@ function bindDynamicEvents() {
   if (quickAddSearch) {
     quickAddSearch.onclick = () => {
       const r = resolveLocalKeyword(ui.priceKeyword); if (!r.display) return;
-      trip.shoppingList.unshift({ id: 'sh-' + Date.now(), name: r.display, jpKeyword: r.local, category: r.matchedPreset?.category || '購物', targetPriceJpy: r.matchedPreset?.refPrice || profile.defaultConvAmount || 100, store: '待比價', bought: false, taxFree: true, transferred: false, owner: trip.currentUser });
-      persist(); showToast(`已加入：${r.display}`);
+      getShopList().unshift({ id: 'sh-' + Date.now(), name: r.display, jpKeyword: r.local, category: r.matchedPreset?.category || '購物', targetPriceJpy: r.matchedPreset?.refPrice || profile.defaultConvAmount || 100, store: '待比價', bought: false, taxFree: true, transferred: false, owner: trip.currentUser });
+      persistShop(); showToast(`已加入：${r.display}`);
     };
   }
   const toggleShopBtn = main.querySelector('[data-action="toggle-add-shopping"]');
@@ -2234,15 +2277,15 @@ function bindDynamicEvents() {
   if (addShopForm) {
     addShopForm.onsubmit = (e) => {
       e.preventDefault(); const fd = new FormData(addShopForm); const name = fd.get('name');
-      trip.shoppingList.unshift({ id: 'sh-' + Date.now(), name, jpKeyword: resolveLocalKeyword(name).local, category: '購物', targetPriceJpy: Number(fd.get('price')) || 0, store: fd.get('store') || '當地通路', bought: false, taxFree: true, transferred: false, owner: trip.currentUser });
-      ui.showAddShopping = false; persist(); showToast('已加入購買清單');
+      getShopList().unshift({ id: 'sh-' + Date.now(), name, jpKeyword: resolveLocalKeyword(name).local, category: '購物', targetPriceJpy: Number(fd.get('price')) || 0, store: fd.get('store') || '當地通路', bought: false, taxFree: true, transferred: false, owner: trip.currentUser });
+      ui.showAddShopping = false; persistShop(); showToast('已加入購買清單');
     };
   }
-  main.querySelectorAll('[data-action="toggle-bought"]').forEach((chk) => { chk.onchange = () => { const it = trip.shoppingList.find((i) => i.id === chk.dataset.id); if (it) it.bought = chk.checked; persist(); }; });
-  main.querySelectorAll('[data-action="delete-shopping"]').forEach((btn) => { btn.onclick = () => { trip.shoppingList = trip.shoppingList.filter((i) => i.id !== btn.dataset.id); persist(); }; });
+  main.querySelectorAll('[data-action="toggle-bought"]').forEach((chk) => { chk.onchange = () => { const it = getShopList().find((i) => i.id === chk.dataset.id); if (it) it.bought = chk.checked; persistShop(); }; });
+  main.querySelectorAll('[data-action="delete-shopping"]').forEach((btn) => { btn.onclick = () => { setShopList(getShopList().filter((i) => i.id !== btn.dataset.id)); persistShop(); }; });
   main.querySelectorAll('[data-action="transfer-expense"]').forEach((btn) => {
     btn.onclick = () => {
-      const it = trip.shoppingList.find((i) => i.id === btn.dataset.id); if (!it || it.transferred) return;
+      const it = getShopList().find((i) => i.id === btn.dataset.id); if (!it || it.transferred) return;
       it.transferred = true;
       trip.expenses.push({ id: 'ex-' + Date.now(), date: trip.days[ui.selectedDayIdx].date, title: it.name, category: '購物', amountJpy: Number(it.targetPriceJpy) || 0, payment: '信用卡', paidBy: trip.currentUser, splitBetween: [trip.currentUser] });
       persist(); showToast(`已轉入記帳：${it.name}`);
