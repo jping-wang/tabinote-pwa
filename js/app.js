@@ -15,9 +15,18 @@ import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v20';
+const APP_VERSION = 'v21';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v21',
+    date: '2026-12-06',
+    title: '自動定位到今天行程',
+    items: [
+      '出發期間打開 App 或切換旅程時，自動選取「今天」對應的行程天數與天氣。',
+      '日期列標示「今天」，瀏覽其他天數時上方提供「今天」按鈕一鍵跳回當日。'
+    ]
+  },
   {
     version: 'v20',
     date: '2026-12-06',
@@ -127,6 +136,36 @@ function clampSelectedDay() {
   if (ui.selectedDayIdx >= trip.days.length) ui.selectedDayIdx = Math.max(0, trip.days.length - 1);
 }
 
+function getDestinationTodayIso() {
+  try {
+    const tz = getDestinationTimezone();
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch (_) {}
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function getTodayDayIndex(trip = getActiveTrip()) {
+  const todayIso = getDestinationTodayIso();
+  return (trip?.days || []).findIndex((d) => d.isoDate === todayIso);
+}
+
+function selectTodayIfInTrip() {
+  const idx = getTodayDayIndex();
+  ui.selectedDayIdx = idx >= 0 ? idx : 0;
+  ui.dayPickerScrollLeft = 0;
+  return idx >= 0;
+}
+
 // --- Utilities ---
 const fmt = (n) => Number(n || 0).toLocaleString('zh-TW');
 const toTwd = (amt) => Math.round((Number(amt) || 0) * getActiveTrip().exchangeRate);
@@ -141,7 +180,8 @@ function getDestinationTimezone() {
   const profile = getActiveProfile();
   const day = trip.days[ui.selectedDayIdx];
   const primaryKey = day?.cities?.[0];
-  const weatherTz = primaryKey ? ui.weatherByCity[`${profile.code}_${primaryKey}`]?.timezone : null;
+  const dateKey = day?.isoDate || 'today';
+  const weatherTz = primaryKey ? (ui.weatherByCity[`${profile.code}_${primaryKey}_${dateKey}`]?.timezone || ui.weatherByCity[`${profile.code}_${primaryKey}`]?.timezone) : null;
   const customTz = primaryKey ? workspace.customCities?.[primaryKey]?.timezone : null;
   return weatherTz || customTz || profile.timezone || 'Asia/Tokyo';
 }
@@ -532,6 +572,7 @@ function renderItinerary() {
   const routeUrl = buildDayGoogleMapsRouteUrl(day);
   const googleMapsSearchInCity = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${primaryCity.name} 景點 餐廳`)}`;
   const doneCount = day.items.filter((i) => i.done).length;
+  const todayDayIdx = getTodayDayIndex(trip);
 
   return `
     <!-- Compact Day Picker -->
@@ -542,7 +583,10 @@ function renderItinerary() {
             ? 'bg-[var(--t-primary)] text-white shadow-sm'
             : 'bg-[var(--t-card)] text-[var(--t-ink)] border border-[var(--t-sep)]'
         }">
-          <div class="font-extrabold">Day ${d.dayNumber}</div>
+          <div class="font-extrabold flex items-center justify-center gap-1">
+            <span>Day ${d.dayNumber}</span>
+            ${idx === todayDayIdx ? `<span class="text-[10px] px-1.5 py-0.2 rounded-full ${idx === ui.selectedDayIdx ? 'bg-white/25 text-white' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'}">今天</span>` : ''}
+          </div>
           <div class="mt-0.5 ${idx === ui.selectedDayIdx ? 'text-white/85' : 'text-[var(--t-muted)]'}">${d.date}(${d.weekday})</div>
         </button>
       `).join('')}
@@ -590,6 +634,7 @@ function renderItinerary() {
     <div class="flex items-center justify-between gap-2 px-0.5 pt-0.5">
       <h2 class="text-sm font-extrabold text-[var(--t-ink)]">${day.date} 行程（${doneCount}/${day.items.length}）</h2>
       <div class="flex items-center gap-1.5">
+        ${todayDayIdx >= 0 && ui.selectedDayIdx !== todayDayIdx ? `<button type="button" data-action="jump-today" class="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-1.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">今天</button>` : ''}
         ${day.items.length > 1 ? `<button type="button" data-action="sort-day-time" class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-muted)]">${icon('sort', 13)}<span>排序</span></button>` : ''}
         <button type="button" data-action="toggle-add-form" class="inline-flex items-center gap-1 text-xs font-extrabold px-3.5 py-1.5 rounded-full kyoto-btn-primary shadow-sm">
           ${icon('plus', 14)}<span>${ui.showAddForm ? '收起' : '新增行程'}</span>
@@ -2381,7 +2426,7 @@ function bindDynamicEvents() {
 
   main.querySelectorAll('[data-action="switch-trip"]').forEach((btn) => {
     btn.onclick = () => {
-      workspace.activeTripId = btn.dataset.id; ui.selectedDayIdx = 0; ui.dayPickerScrollLeft = 0; ui.selectedWeatherCityKey = null; ui.selectedNearbyCityKey = null; ui.priceKeyword = ''; ui.activeTab = 'itinerary';
+      workspace.activeTripId = btn.dataset.id; selectTodayIfInTrip(); ui.selectedWeatherCityKey = null; ui.selectedNearbyCityKey = null; ui.priceKeyword = ''; ui.activeTab = 'itinerary';
       persist(); ensureWeatherForSelectedDay(); showToast(`已切換至「${getActiveTrip().tripTitle}」`);
     };
   });
@@ -2438,6 +2483,12 @@ function bindDynamicEvents() {
   // Itinerary handlers
   main.querySelectorAll('[data-action="select-day"]').forEach((btn) => {
     btn.onclick = () => { ui.selectedDayIdx = Number(btn.dataset.idx); ui.selectedWeatherCityKey = null; ui.selectedNearbyCityKey = null; ui.showAddForm = false; render(); ensureWeatherForSelectedDay(); };
+  });
+  main.querySelectorAll('[data-action="jump-today"]').forEach((btn) => {
+    btn.onclick = () => {
+      const idx = getTodayDayIndex();
+      if (idx >= 0) { ui.selectedDayIdx = idx; ui.selectedWeatherCityKey = null; ui.selectedNearbyCityKey = null; ui.showAddForm = false; render(); ensureWeatherForSelectedDay(); }
+    };
   });
   main.querySelectorAll('[data-action="select-weather-city"]').forEach((btn) => {
     btn.onclick = () => { ui.selectedWeatherCityKey = btn.dataset.city; render(); ensureWeatherForSelectedDay(); };
@@ -2659,6 +2710,7 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+selectTodayIfInTrip();
 render();
 ensureWeatherForSelectedDay();
 setInterval(updateHeaderClock, 30000);
