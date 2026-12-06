@@ -15,9 +15,20 @@ import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v21';
+const APP_VERSION = 'v22';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v22',
+    date: '2026-12-06',
+    title: '短網址解析、誤刪復原與導航起點選擇',
+    items: [
+      '支援直接貼上手機 Google Maps App 分享文字與短網址（maps.app.goo.gl），自動拆出地點名稱與連結。',
+      '刪除行程、購物、花費、票券、飯店或行李項目後，底部提供 5 秒「復原」按鈕防止誤刪。',
+      '「整日路線」可選擇從「目前位置出發」、「住宿飯店出發」或「僅串聯當日景點」。',
+      '工具箱按鈕與共同編輯視窗顯示 Firebase 雲端即時同步狀態與最後同步時間。'
+    ]
+  },
   {
     version: 'v21',
     date: '2026-12-06',
@@ -342,11 +353,22 @@ function openPhotoLightbox(photoDataUrl, caption) {
   modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
 }
 
-function showToast(msg) {
+function showToast(msg, onUndo = null) {
   const el = document.getElementById('toast');
+  clearTimeout(window._tnToast);
+  if (typeof onUndo === 'function') {
+    el.innerHTML = `<div class="inline-flex items-center justify-center gap-2.5 flex-wrap"><span>${esc(msg)}</span><button id="toastUndoBtn" type="button" class="px-3 py-0.5 rounded-full bg-[var(--t-primary)] text-white text-xs font-extrabold active:scale-95">復原</button></div>`;
+    el.classList.remove('hidden');
+    document.getElementById('toastUndoBtn').onclick = () => {
+      clearTimeout(window._tnToast);
+      el.classList.add('hidden');
+      onUndo();
+    };
+    window._tnToast = setTimeout(() => el.classList.add('hidden'), 5500);
+    return;
+  }
   el.textContent = msg;
   el.classList.remove('hidden');
-  clearTimeout(window._tnToast);
   window._tnToast = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
@@ -370,6 +392,25 @@ function extractPlaceNameFromGoogleMapsUrl(url) {
   return '';
 }
 
+function parseGoogleMapsShareInput(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return { url: '', title: '' };
+  const urlMatch = raw.match(/https?:\/\/[^\s]+/i);
+  const extractedUrl = urlMatch ? urlMatch[0] : '';
+  let title = extractedUrl ? extractPlaceNameFromGoogleMapsUrl(extractedUrl) : '';
+  if (!title && extractedUrl) {
+    const textWithoutUrl = raw.replace(extractedUrl, ' ').trim();
+    if (textWithoutUrl) {
+      const firstLine = textWithoutUrl.split(/\r?\n/)[0].trim();
+      title = firstLine
+        .replace(/\s*[·・|｜]\s*Google\s*(Maps|地圖).*$/i, '')
+        .replace(/\s*[·・]\s*〒?\d.*$/, '')
+        .trim();
+    }
+  }
+  return { url: extractedUrl || raw, title };
+}
+
 function buildSpotNavUrl(item, primaryCityName) {
   const profile = getActiveProfile();
   if (item.mapsUrl && /^https?:\/\//i.test(item.mapsUrl)) {
@@ -386,13 +427,29 @@ function buildSpotViewUrl(item, primaryCityName) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${item.title} ${primaryCityName} ${profile.mapQuery}`.trim())}`;
 }
 
-function buildDayGoogleMapsRouteUrl(day) {
+function buildDayGoogleMapsRouteUrl(day, startMode = 'spots') {
   const profile = getActiveProfile();
+  const trip = getActiveTrip();
   const firstCityKey = day.cities?.[0] || Object.keys(profile.cities)[0] || 'tokyo';
   const primaryCity = getCityInfo(firstCityKey);
   const suffix = `${primaryCity.query} ${profile.mapQuery}`.trim();
   const places = day.items.filter((i) => !i.flight && !i.transit).map((i) => `${i.title} ${suffix}`.trim());
   if (places.length === 0) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(suffix || primaryCity.name)}`;
+
+  if (startMode === 'current') {
+    const destination = encodeURIComponent(places[places.length - 1]);
+    const waypoints = places.slice(0, -1).map(encodeURIComponent).join('|');
+    return `https://www.google.com/maps/dir/?api=1&destination=${destination}${waypoints ? `&waypoints=${waypoints}` : ''}&travelmode=transit`;
+  }
+
+  if (startMode === 'hotel' && trip.hotels?.[0]) {
+    const ht = trip.hotels[0];
+    const origin = encodeURIComponent(`${ht.jpName || ht.name} ${ht.address || ''}`.trim());
+    const destination = encodeURIComponent(places[places.length - 1]);
+    const waypoints = places.slice(0, -1).map(encodeURIComponent).join('|');
+    return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}${waypoints ? `&waypoints=${waypoints}` : ''}&travelmode=transit`;
+  }
+
   if (places.length === 1) return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(places[0])}&travelmode=transit`;
   const origin = encodeURIComponent(places[0]);
   const destination = encodeURIComponent(places[places.length - 1]);
@@ -606,9 +663,9 @@ function renderItinerary() {
           }).join('')}
           <button type="button" data-action="open-city-picker" class="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-full bg-[var(--t-bg)] text-[var(--t-primary)] text-xs font-bold">${icon('plus', 13)}<span>城市</span></button>
         </div>
-        <a href="${routeUrl}" target="_blank" rel="noopener" class="shrink-0 inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">
+        <button type="button" data-action="open-route-options" class="shrink-0 inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">
           <span>整日路線</span>${icon('external', 13)}
-        </a>
+        </button>
       </div>
 
       ${w ? `
@@ -662,7 +719,7 @@ function renderItinerary() {
             <a href="${googleMapsSearchInCity}" target="_blank" rel="noopener" class="flex items-center justify-center gap-1.5 w-full py-2.5 px-3 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold">
               ${icon('search', 14)}<span>先開 Google 地圖找「${esc(primaryCity.name)}」複製連結</span>${icon('external', 13)}
             </a>
-            <input id="spotMapsUrlInput" name="mapsUrl" type="url" placeholder="貼上 Google 地圖連結（選填，自動帶名稱）" class="w-full px-3.5 py-2.5 ios-input text-sm" />
+            <input id="spotMapsUrlInput" name="mapsUrl" type="text" placeholder="貼上 Google 地圖分享文字或短網址（自動帶名稱）" class="w-full px-3.5 py-2.5 ios-input text-sm" />
             <input id="spotTitleInput" name="title" type="text" placeholder="地點名稱（必填）" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
             <div class="grid grid-cols-2 gap-2">
               <input name="time" type="text" value="15:00" required class="px-3 py-2.5 ios-input font-mono font-bold text-sm" />
@@ -1442,10 +1499,16 @@ function openManageSpotModal(type, id, idx) {
     openManageSpotModal(type, id, idx + 1);
   };
   document.getElementById('mgDelete').onclick = () => {
-    day.items = day.items.filter((i) => i.id !== id);
+    const removed = day.items[idx];
+    if (!removed) return;
+    day.items.splice(idx, 1);
     modal.classList.add('hidden');
     persist();
-    showToast('已刪除該行程');
+    showToast(`已刪除「${removed.title}」`, () => {
+      day.items.splice(Math.min(idx, day.items.length), 0, removed);
+      persist();
+      showToast(`已復原「${removed.title}」`);
+    });
   };
   document.getElementById('mgOpenEditBtn').onclick = () => openEditItemModal(type, id);
 
@@ -1550,6 +1613,53 @@ function openCityPickerModal() {
   };
 }
 
+function openRouteOptionsModal() {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  const trip = getActiveTrip();
+  const day = trip.days[ui.selectedDayIdx];
+  const hotel = trip.hotels?.[0];
+  const currentUrl = buildDayGoogleMapsRouteUrl(day, 'current');
+  const hotelUrl = hotel ? buildDayGoogleMapsRouteUrl(day, 'hotel') : null;
+  const spotsUrl = buildDayGoogleMapsRouteUrl(day, 'spots');
+
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between">
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)]">選擇整日路線起點</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">關閉</button>
+    </div>
+    <div class="space-y-2.5">
+      <a href="${currentUrl}" target="_blank" rel="noopener" class="ios-card p-4 flex items-center justify-between gap-3 active:scale-[0.99] transition">
+        <div class="min-w-0">
+          <div class="text-base font-extrabold text-[var(--t-ink)]">從目前位置出發（推薦）</div>
+          <div class="text-xs text-[var(--t-muted)] mt-0.5">由手機所在位置導航前往本日各景點</div>
+        </div>
+        <span class="shrink-0 px-3 py-1.5 rounded-xl kyoto-btn-primary text-xs font-extrabold">開啟</span>
+      </a>
+      ${hotelUrl ? `
+        <a href="${hotelUrl}" target="_blank" rel="noopener" class="ios-card p-4 flex items-center justify-between gap-3 active:scale-[0.99] transition">
+          <div class="min-w-0">
+            <div class="text-base font-extrabold text-[var(--t-ink)]">從住宿飯店出發</div>
+            <div class="text-xs text-[var(--t-muted)] mt-0.5 truncate">${esc(hotel.name)}</div>
+          </div>
+          <span class="shrink-0 px-3 py-1.5 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold">開啟</span>
+        </a>
+      ` : ''}
+      <a href="${spotsUrl}" target="_blank" rel="noopener" class="ios-card p-4 flex items-center justify-between gap-3 active:scale-[0.99] transition">
+        <div class="min-w-0">
+          <div class="text-base font-extrabold text-[var(--t-ink)]">僅串聯當日景點</div>
+          <div class="text-xs text-[var(--t-muted)] mt-0.5">從第 1 個景點串聯到最後 1 個景點</div>
+        </div>
+        <span class="shrink-0 px-3 py-1.5 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">開啟</span>
+      </a>
+    </div>
+  `;
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+}
+
 function openCollabModal() {
   const modal = document.getElementById('modalOverlay');
   const box = document.getElementById('modalContent');
@@ -1600,6 +1710,7 @@ function openCollabModal() {
       </div>
       <p class="text-xs text-[var(--t-muted)] leading-relaxed">
         免費且永不休眠；設定一次後點下方「邀請連結」傳到 LINE，家人點開即自動連線，免輸入網址。
+        ${collab.isCloudEnabled() ? `<br/>最後同步：${collab.lastSyncAt ? new Date(collab.lastSyncAt).toLocaleTimeString('zh-TW', { hour12: false }) : '等待連線'}（多人同時編輯以最後儲存者為準，修改前可先點「下載雲端」）。` : ''}
       </p>
       <input name="url" type="url" value="${esc(cfg.url)}" placeholder="Firebase 資料庫網址 (https://...firebasedatabase.app)" class="w-full px-3 py-2 ios-input text-sm" />
       <input name="roomId" type="text" value="${esc(cfg.roomId)}" placeholder="專屬家庭房號（例：wang-jp-2026-8821）" class="w-full px-3 py-2 ios-input text-sm font-mono" />
@@ -1883,7 +1994,15 @@ function openTicketsModal() {
       try { tk.image = await compressImageFile(f, 1200, 0.82); persist(); openTicketsModal(); showToast('已更新票券截圖'); } catch (_) {}
     };
   });
-  box.querySelectorAll('[data-action="delete-ticket"]').forEach((btn) => { btn.onclick = () => { trip.tickets = trip.tickets.filter((t) => t.id !== btn.dataset.id); persist(); openTicketsModal(); }; });
+  box.querySelectorAll('[data-action="delete-ticket"]').forEach((btn) => {
+    btn.onclick = () => {
+      const i = trip.tickets.findIndex((t) => t.id === btn.dataset.id);
+      if (i < 0) return;
+      const removed = trip.tickets[i];
+      trip.tickets.splice(i, 1); persist(); openTicketsModal();
+      showToast(`已刪除「${removed.title}」`, () => { trip.tickets.splice(Math.min(i, trip.tickets.length), 0, removed); persist(); openTicketsModal(); showToast('已復原票券'); });
+    };
+  });
   const newTicketImgInput = document.getElementById('newTicketImgInput');
   if (newTicketImgInput) newTicketImgInput.onchange = async (e) => { const f = e.target.files?.[0]; if (!f) return; try { pendingTicketImage = await compressImageFile(f, 1200, 0.82); openTicketsModal(); } catch (_) {} };
   document.getElementById('addTicketForm').onsubmit = (e) => {
@@ -2006,7 +2125,15 @@ function openEmergencyModal(taxiHotelId = null) {
   modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
   box.querySelectorAll('[data-action="show-taxi-card"]').forEach((btn) => { btn.onclick = () => openEmergencyModal(btn.dataset.id); });
   box.querySelectorAll('[data-action="edit-hotel"]').forEach((btn) => { btn.onclick = () => openEditItemModal('hotel', btn.dataset.id); });
-  box.querySelectorAll('[data-action="delete-hotel"]').forEach((btn) => { btn.onclick = () => { trip.hotels = trip.hotels.filter((h) => h.id !== btn.dataset.id); persist(); openEmergencyModal(null); }; });
+  box.querySelectorAll('[data-action="delete-hotel"]').forEach((btn) => {
+    btn.onclick = () => {
+      const i = trip.hotels.findIndex((h) => h.id === btn.dataset.id);
+      if (i < 0) return;
+      const removed = trip.hotels[i];
+      trip.hotels.splice(i, 1); persist(); openEmergencyModal(null);
+      showToast(`已刪除「${removed.name}」`, () => { trip.hotels.splice(Math.min(i, trip.hotels.length), 0, removed); persist(); openEmergencyModal(null); showToast('已復原飯店'); });
+    };
+  });
   document.getElementById('addHotelForm').onsubmit = (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -2088,7 +2215,15 @@ function openPackingModal() {
   box.querySelectorAll('[data-action="packing-filter"]').forEach((btn) => { btn.onclick = () => { packingFilter = btn.dataset.filter; openPackingModal(); }; });
   document.getElementById('resetPackingBtn').onclick = () => { trip.packingList.forEach((i) => { i.packed = false; }); persist(); openPackingModal(); };
   box.querySelectorAll('[data-action="toggle-packing"]').forEach((chk) => { chk.onchange = () => { const it = trip.packingList.find((i) => i.id === chk.dataset.id); if (it) it.packed = chk.checked; persist(); openPackingModal(); }; });
-  box.querySelectorAll('[data-action="delete-packing"]').forEach((btn) => { btn.onclick = () => { trip.packingList = trip.packingList.filter((i) => i.id !== btn.dataset.id); persist(); openPackingModal(); }; });
+  box.querySelectorAll('[data-action="delete-packing"]').forEach((btn) => {
+    btn.onclick = () => {
+      const i = trip.packingList.findIndex((x) => x.id === btn.dataset.id);
+      if (i < 0) return;
+      const removed = trip.packingList[i];
+      trip.packingList.splice(i, 1); persist(); openPackingModal();
+      showToast(`已刪除「${removed.name}」`, () => { trip.packingList.splice(Math.min(i, trip.packingList.length), 0, removed); persist(); openPackingModal(); showToast('已復原行李項目'); });
+    };
+  });
   document.getElementById('addPackingForm').onsubmit = (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -2372,6 +2507,8 @@ function render() {
 
   document.getElementById('headerTripTitle').textContent = `${profile.flag} ${trip.tripTitle}`;
   document.getElementById('headerDateRange').textContent = `${formatShortRange(trip.startDate, trip.endDate)}（共 ${trip.days.length} 天）`;
+  const cloudDot = document.getElementById('headerCloudDot');
+  if (cloudDot) cloudDot.classList.toggle('hidden', !collab.isCloudEnabled());
   updateHeaderClock();
 
   const prevDayStrip = document.getElementById('dayPickerStrip');
@@ -2494,6 +2631,7 @@ function bindDynamicEvents() {
     btn.onclick = () => { ui.selectedWeatherCityKey = btn.dataset.city; render(); ensureWeatherForSelectedDay(); };
   });
   main.querySelectorAll('[data-action="open-city-picker"]').forEach((btn) => { btn.onclick = openCityPickerModal; });
+  main.querySelectorAll('[data-action="open-route-options"]').forEach((btn) => { btn.onclick = openRouteOptionsModal; });
   main.querySelectorAll('[data-action="sort-day-time"]').forEach((btn) => {
     btn.onclick = () => { trip.days[ui.selectedDayIdx].items.sort((a, b) => parseTimeMinutes(a.time) - parseTimeMinutes(b.time)); persist(); showToast('已依時間排序'); };
   });
@@ -2516,7 +2654,11 @@ function bindDynamicEvents() {
   const mapsUrlInput = document.getElementById('spotMapsUrlInput');
   const titleInput = document.getElementById('spotTitleInput');
   if (mapsUrlInput && titleInput) {
-    mapsUrlInput.oninput = () => { const ex = extractPlaceNameFromGoogleMapsUrl(mapsUrlInput.value.trim()); if (ex && !titleInput.value.trim()) { titleInput.value = ex; showToast(`已帶入「${ex}」`); } };
+    mapsUrlInput.oninput = () => {
+      const parsed = parseGoogleMapsShareInput(mapsUrlInput.value);
+      if (parsed.url && parsed.url !== mapsUrlInput.value.trim()) mapsUrlInput.value = parsed.url;
+      if (parsed.title && !titleInput.value.trim()) { titleInput.value = parsed.title; showToast(`已帶入「${parsed.title}」`); }
+    };
   }
   const newSpotPhotoInput = document.getElementById('newSpotPhotoInput');
   if (newSpotPhotoInput) {
@@ -2607,7 +2749,21 @@ function bindDynamicEvents() {
     };
   }
   main.querySelectorAll('[data-action="toggle-bought"]').forEach((chk) => { chk.onchange = () => { const it = getShopList().find((i) => i.id === chk.dataset.id); if (it) it.bought = chk.checked; persistShop(); }; });
-  main.querySelectorAll('[data-action="delete-shopping"]').forEach((btn) => { btn.onclick = () => { setShopList(getShopList().filter((i) => i.id !== btn.dataset.id)); persistShop(); }; });
+  main.querySelectorAll('[data-action="delete-shopping"]').forEach((btn) => {
+    btn.onclick = () => {
+      const list = getShopList();
+      const i = list.findIndex((x) => x.id === btn.dataset.id);
+      if (i < 0) return;
+      const removed = list[i];
+      const next = list.slice(); next.splice(i, 1);
+      setShopList(next); persistShop();
+      showToast(`已刪除「${removed.name}」`, () => {
+        const curList = getShopList().slice();
+        curList.splice(Math.min(i, curList.length), 0, removed);
+        setShopList(curList); persistShop(); showToast('已復原商品');
+      });
+    };
+  });
   main.querySelectorAll('[data-action="transfer-expense"]').forEach((btn) => {
     btn.onclick = () => {
       const it = getShopList().find((i) => i.id === btn.dataset.id); if (!it || it.transferred) return;
@@ -2646,7 +2802,18 @@ function bindDynamicEvents() {
       ui.showAddExpense = false; persist(); showToast(`已記帳 ${cur.symbol}${fmt(amt)}`);
     };
   }
-  main.querySelectorAll('[data-action="delete-expense"]').forEach((btn) => { btn.onclick = () => { trip.expenses = trip.expenses.filter((e) => e.id !== btn.dataset.id); persist(); }; });
+  main.querySelectorAll('[data-action="delete-expense"]').forEach((btn) => {
+    btn.onclick = () => {
+      const i = trip.expenses.findIndex((e) => e.id === btn.dataset.id);
+      if (i < 0) return;
+      const removed = trip.expenses[i];
+      trip.expenses.splice(i, 1); persist();
+      showToast(`已刪除「${removed.title}」`, () => {
+        trip.expenses.splice(Math.min(i, trip.expenses.length), 0, removed);
+        persist(); showToast('已復原花費');
+      });
+    };
+  });
 
   // Nearby handlers
   main.querySelectorAll('[data-action="select-nearby-city"]').forEach((btn) => { btn.onclick = () => { ui.selectedNearbyCityKey = btn.dataset.city; render(); }; });
