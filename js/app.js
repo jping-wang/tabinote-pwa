@@ -15,16 +15,55 @@ import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v19';
+const APP_VERSION = 'v20';
+
+const RELEASE_NOTES = [
+  {
+    version: 'v20',
+    date: '2026-12-06',
+    title: '交通專卡、日期連動天氣與體驗優化',
+    items: [
+      '行程規劃新增「交通」種類（比照航班卡片，支援新幹線、特急、巴士、月台與座位資訊）。',
+      '天氣與穿搭建議會隨著所選日期連動更新（支援 16 天預報與往年同期參考）。',
+      '修正橫向日期列在點選日期或重新整理後跳回 Day 1 的問題。',
+      '新增版本更新日誌（Release Notes），可於「旅程」頁或「工具箱」隨時查看。'
+    ]
+  },
+  {
+    version: 'v19',
+    date: '2026-12-03',
+    title: '私人購物清單',
+    items: [
+      '購物分頁新增「私人清單」，僅存於本機、不同步至 Firebase 也不會出現在分享連結中。'
+    ]
+  },
+  {
+    version: 'v18',
+    date: '2026-11-28',
+    title: 'Firebase 即時雲端同步',
+    items: [
+      '改用 Firebase Realtime Database 即時推送，支援防覆蓋檢查與 LINE 一鍵家庭邀請連結。'
+    ]
+  },
+  {
+    version: 'v17',
+    date: '2026-11-28',
+    title: '精簡版面與扁平化線條圖示',
+    items: [
+      '整合旅途工具箱 2×3 選單與扁平化 SVG 圖示，提升長輩閱讀與單手操作體驗。'
+    ]
+  }
+];
 
 // --- App UI State ---
 const ui = {
   activeTab: 'itinerary',
   selectedDayIdx: 0,
+  dayPickerScrollLeft: 0,
   selectedWeatherCityKey: null,
   selectedNearbyCityKey: null,
   showAddForm: false,
-  addFormMode: 'spot', // 'spot' | 'flight'
+  addFormMode: 'spot', // 'spot' | 'transit' | 'flight'
   pendingSpotPhotos: [],
   showAddShopping: false,
   shopScope: localStorage.getItem('tabinote_shop_scope_v1') || 'shared', // 'shared' | 'private'
@@ -312,7 +351,7 @@ function buildDayGoogleMapsRouteUrl(day) {
   const firstCityKey = day.cities?.[0] || Object.keys(profile.cities)[0] || 'tokyo';
   const primaryCity = getCityInfo(firstCityKey);
   const suffix = `${primaryCity.query} ${profile.mapQuery}`.trim();
-  const places = day.items.filter((i) => !i.flight).map((i) => `${i.title} ${suffix}`.trim());
+  const places = day.items.filter((i) => !i.flight && !i.transit).map((i) => `${i.title} ${suffix}`.trim());
   if (places.length === 0) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(suffix || primaryCity.name)}`;
   if (places.length === 1) return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(places[0])}&travelmode=transit`;
   const origin = encodeURIComponent(places[0]);
@@ -328,13 +367,14 @@ async function ensureWeatherForSelectedDay() {
   if (!day) return;
   const fallbackCity = Object.keys(profile.cities)[0] || 'tokyo';
   const keys = day.cities && day.cities.length > 0 ? day.cities : [fallbackCity];
-  const missingKeys = keys.filter((k) => !ui.weatherByCity[`${profile.code}_${k}`]);
+  const dateKey = day.isoDate || 'today';
+  const missingKeys = keys.filter((k) => !ui.weatherByCity[`${profile.code}_${k}_${dateKey}`]);
   if (missingKeys.length === 0) {
     updateHeaderClock();
     return;
   }
   await Promise.all(missingKeys.map(async (key) => {
-    ui.weatherByCity[`${profile.code}_${key}`] = await fetchCityWeather(key, workspace.customCities, profile.code);
+    ui.weatherByCity[`${profile.code}_${key}_${dateKey}`] = await fetchCityWeather(key, workspace.customCities, profile.code, day.isoDate);
   }));
   updateHeaderClock();
   if (ui.activeTab === 'itinerary') render();
@@ -468,7 +508,10 @@ function renderTrips() {
       </div>
       <div class="flex items-center justify-between pt-2.5 border-t border-[var(--t-sep)]">
         <span class="text-xs font-semibold text-[var(--t-muted)]">版本 ${APP_VERSION} · 自動同步 GitHub</span>
-        <button id="checkAppUpdateBtn" type="button" class="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">${icon('refresh', 14)}<span>檢查更新</span></button>
+        <div class="flex items-center gap-3">
+          <button type="button" data-action="open-release-notes" class="text-xs font-bold text-[var(--t-muted)] underline underline-offset-2">更新日誌</button>
+          <button id="checkAppUpdateBtn" type="button" class="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">${icon('refresh', 14)}<span>檢查更新</span></button>
+        </div>
       </div>
     </section>
   `;
@@ -485,14 +528,14 @@ function renderItinerary() {
   const dayCityKeys = day.cities && day.cities.length > 0 ? day.cities : [fallbackCity];
   const activeWeatherKey = dayCityKeys.includes(ui.selectedWeatherCityKey) ? ui.selectedWeatherCityKey : dayCityKeys[0];
   const primaryCity = getCityInfo(activeWeatherKey);
-  const w = ui.weatherByCity[`${profile.code}_${activeWeatherKey}`];
+  const w = ui.weatherByCity[`${profile.code}_${activeWeatherKey}_${day.isoDate || 'today'}`];
   const routeUrl = buildDayGoogleMapsRouteUrl(day);
   const googleMapsSearchInCity = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${primaryCity.name} 景點 餐廳`)}`;
   const doneCount = day.items.filter((i) => i.done).length;
 
   return `
     <!-- Compact Day Picker -->
-    <div class="flex gap-1.5 overflow-x-auto hide-scrollbar pb-0.5">
+    <div id="dayPickerStrip" class="flex gap-1.5 overflow-x-auto hide-scrollbar pb-0.5">
       ${trip.days.map((d, idx) => `
         <button data-action="select-day" data-idx="${idx}" class="shrink-0 px-3 py-2 rounded-2xl text-xs font-bold transition ${
           idx === ui.selectedDayIdx
@@ -527,12 +570,12 @@ function renderItinerary() {
       ${w ? `
         <div class="pt-2 border-t border-[var(--t-sep)] space-y-1.5">
           <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 min-w-0">
               <span class="text-2xl leading-none">${w.icon}</span>
-              <span class="text-sm font-extrabold text-[var(--t-ink)]">${esc(primaryCity.name)} ${w.temp}</span>
-              <span class="text-xs font-semibold text-[var(--t-muted)]">體感 ${w.feelsLike}</span>
+              <span class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(primaryCity.name)} ${w.temp}</span>
+              <span class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">${esc(day.date)} ${esc(w.sourceLabel || '預報')}</span>
             </div>
-            <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
+            <span class="shrink-0 text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
               w.rainProb >= 40 ? 'bg-[var(--t-danger-bg)] text-[var(--t-danger)]' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'
             }">${w.rainProb >= 40 ? `降雨 ${w.rainProb}% 帶傘` : `降雨 ${w.rainProb}%`}</span>
           </div>
@@ -540,7 +583,7 @@ function renderItinerary() {
             ${esc(w.advice)}
           </div>
         </div>
-      ` : `<div class="pt-2 border-t border-[var(--t-sep)] text-xs text-[var(--t-muted)]">載入「${esc(primaryCity.name)}」即時天氣中...</div>`}
+      ` : `<div class="pt-2 border-t border-[var(--t-sep)] text-xs text-[var(--t-muted)]">載入「${esc(primaryCity.name)}」${esc(day.date)} 天氣中...</div>`}
     </section>
 
     <!-- Timeline Action Bar -->
@@ -554,14 +597,17 @@ function renderItinerary() {
       </div>
     </div>
 
-    <!-- Unified Add Form with iOS Segmented Control (Spot | Flight) -->
+    <!-- Unified Add Form with iOS Segmented Control (Spot | Transit | Flight) -->
     ${ui.showAddForm ? `
       <section class="ios-card p-4 space-y-3 border-2 border-[var(--t-primary)]">
-        <div class="grid grid-cols-2 p-1 rounded-2xl bg-[var(--t-bg)]">
-          <button type="button" data-action="set-add-mode" data-mode="spot" class="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold transition ${
+        <div class="grid grid-cols-3 p-1 rounded-2xl bg-[var(--t-bg)]">
+          <button type="button" data-action="set-add-mode" data-mode="spot" class="inline-flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold transition ${
             ui.addFormMode === 'spot' ? 'bg-[var(--t-card)] text-[var(--t-ink)] shadow-sm' : 'text-[var(--t-muted)]'
-          }">${icon('mapPin', 14)}<span>景點／餐廳</span></button>
-          <button type="button" data-action="set-add-mode" data-mode="flight" class="inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-extrabold transition ${
+          }">${icon('mapPin', 14)}<span>景點餐廳</span></button>
+          <button type="button" data-action="set-add-mode" data-mode="transit" class="inline-flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold transition ${
+            ui.addFormMode === 'transit' ? 'bg-[var(--t-card)] text-[var(--t-ink)] shadow-sm' : 'text-[var(--t-muted)]'
+          }">${icon('train', 14)}<span>交通列車</span></button>
+          <button type="button" data-action="set-add-mode" data-mode="flight" class="inline-flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold transition ${
             ui.addFormMode === 'flight' ? 'bg-[var(--t-card)] text-[var(--t-ink)] shadow-sm' : 'text-[var(--t-muted)]'
           }">${icon('plane', 14)}<span>機場航班</span></button>
         </div>
@@ -586,6 +632,31 @@ function renderItinerary() {
               <input id="newSpotPhotoInput" type="file" accept="image/*" multiple class="hidden" />
             </label>
             <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">加入行程</button>
+          </form>
+        ` : ui.addFormMode === 'transit' ? `
+          <form id="addTransitForm" class="space-y-2.5">
+            <div class="grid grid-cols-3 gap-2">
+              <select name="transitType" class="px-2.5 py-2.5 ios-input font-bold text-xs">
+                <option>新幹線</option><option>特急電車</option><option>地鐵／JR</option><option>高速巴士</option><option>渡輪</option><option>包車接送</option>
+              </select>
+              <input name="lineName" type="text" placeholder="車次或路線（例：のぞみ 12號）" required class="col-span-2 px-3 py-2.5 ios-input text-sm font-semibold" />
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <input name="depStation" type="text" placeholder="出發站（例：東京）" required class="px-2.5 py-2 ios-input text-xs font-bold" />
+              <input name="depPlatform" type="text" placeholder="月台／乘車處" class="px-2.5 py-2 ios-input text-xs" />
+              <input name="depTime" type="text" value="09:30" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
+            </div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <input name="arrStation" type="text" placeholder="抵達站（例：京都）" required class="px-2.5 py-2 ios-input text-xs font-bold" />
+              <input name="arrPlatform" type="text" placeholder="出口／月台" class="px-2.5 py-2 ios-input text-xs" />
+              <input name="arrTime" type="text" value="11:45" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <input name="seatInfo" type="text" placeholder="車廂座位（如 7號車 12A）" class="px-3 py-2 ios-input text-sm" />
+              <input name="duration" type="text" placeholder="車程（如 約 2 小時 15 分）" class="px-3 py-2 ios-input text-sm" />
+            </div>
+            <input name="note" type="text" placeholder="備註（如 提前買便當、JR Pass 可搭）" class="w-full px-3 py-2 ios-input text-sm" />
+            <button type="submit" class="w-full py-3 rounded-2xl kyoto-btn-primary text-sm font-extrabold">加入交通</button>
           </form>
         ` : `
           <form id="addFlightForm" class="space-y-2.5">
@@ -667,6 +738,58 @@ function renderItinerary() {
                   <a href="${airportNavUrl}" target="_blank" rel="noopener" class="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">${icon('navigation', 15)}<span>導航機場</span></a>
                   <a href="${statusUrl}" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1 py-2.5 px-3 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold">動態</a>
                   <button type="button" data-action="manage-spot" data-type="flight" data-id="${item.id}" data-idx="${idx}" class="inline-flex items-center justify-center gap-1 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-bold">${icon('more', 16)}<span>管理</span></button>
+                </div>
+              </div>
+            </article>`;
+        }
+
+        if (item.transit) {
+          const tr = item.transit;
+          const lookupUrl = `https://www.google.com/search?q=${encodeURIComponent(`${tr.depStation || ''} ${tr.arrStation || ''} ${tr.lineName || ''} 時刻表`)}`;
+          const stationNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${tr.depStation || item.title} ${primaryCity.name}`)}&travelmode=transit`;
+          return `
+            <article class="ios-card overflow-hidden ${item.done ? 'opacity-60' : ''}">
+              <div class="bg-[var(--t-primary)] text-white px-4 py-2 flex items-center justify-between gap-2">
+                <div class="inline-flex items-center gap-2 font-extrabold text-sm min-w-0">
+                  ${icon('train', 16)}
+                  <span class="shrink-0 text-xs px-2 py-0.5 rounded-full bg-white/20">${esc(tr.transitType || '交通')}</span>
+                  <span class="truncate">${esc(tr.lineName || item.title)}</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  ${tr.seatInfo ? `<span class="text-xs font-mono px-2 py-0.5 rounded-full bg-white/20">${esc(tr.seatInfo)}</span>` : ''}
+                  <button type="button" data-action="toggle-spot-done" data-id="${item.id}" class="w-7 h-7 rounded-full flex items-center justify-center transition ${
+                    item.done ? 'bg-white text-[#1A1A18]' : 'border border-white/60 text-white'
+                  }" title="標記完成">${item.done ? icon('check', 15) : ''}</button>
+                </div>
+              </div>
+              <div class="p-3.5 space-y-2.5">
+                <div class="grid grid-cols-3 items-center text-center bg-[var(--t-bg)] py-2.5 px-2 rounded-2xl">
+                  <div>
+                    <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(tr.depTime || item.time)}</div>
+                    <div class="text-xs font-bold text-[var(--t-ink)] truncate">${esc(tr.depStation || '')}</div>
+                    ${tr.depPlatform ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(tr.depPlatform)}</div>` : ''}
+                  </div>
+                  <div class="text-[var(--t-muted)] flex flex-col items-center">${icon('train', 18)}<span class="text-[11px] mt-0.5">${esc(item.transport || '乘車')}</span></div>
+                  <div>
+                    <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(tr.arrTime || '--:--')}</div>
+                    <div class="text-xs font-bold text-[var(--t-ink)] truncate">${esc(tr.arrStation || '')}</div>
+                    ${tr.arrPlatform ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(tr.arrPlatform)}</div>` : ''}
+                  </div>
+                </div>
+                ${item.note ? `<div class="text-xs text-[var(--t-accent-text)] bg-[var(--t-accent-bg)] px-3 py-1.5 rounded-xl">${esc(item.note)}</div>` : ''}
+                ${Array.isArray(item.photos) && item.photos.length > 0 ? `
+                  <div class="flex gap-2 overflow-x-auto hide-scrollbar">
+                    ${item.photos.map((src, pIdx) => `
+                      <button type="button" data-action="view-spot-photo" data-id="${item.id}" data-pidx="${pIdx}" class="shrink-0 rounded-xl overflow-hidden border border-[var(--t-sep)]">
+                        <img src="${src}" alt="車票截圖" class="w-16 h-16 object-cover" />
+                      </button>
+                    `).join('')}
+                  </div>
+                ` : ''}
+                <div class="flex gap-2 pt-0.5">
+                  <a href="${stationNavUrl}" target="_blank" rel="noopener" class="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">${icon('navigation', 15)}<span>導航出發站</span></a>
+                  <a href="${lookupUrl}" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1 py-2.5 px-3 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold">時刻</a>
+                  <button type="button" data-action="manage-spot" data-type="transit" data-id="${item.id}" data-idx="${idx}" class="inline-flex items-center justify-center gap-1 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-bold">${icon('more', 16)}<span>管理</span></button>
                 </div>
               </div>
             </article>`;
@@ -1149,6 +1272,11 @@ function openToolboxModal() {
       <div><strong>小費文化：</strong>${esc(profile.travelTips.tipping)}</div>
       <div><strong>在地提醒：</strong>${esc(profile.travelTips.localTip)}</div>
     </section>
+
+    <button type="button" id="tbReleaseNotes" class="w-full ios-card px-4 py-3 flex items-center justify-between text-xs font-bold text-[var(--t-ink)] active:scale-[0.99] transition">
+      <span class="inline-flex items-center gap-1.5">${icon('sparkles', 15)}<span>版本更新日誌 (Release Notes)</span></span>
+      <span class="font-mono font-extrabold text-[var(--t-primary)]">${APP_VERSION} ›</span>
+    </button>
   `;
 
   modal.classList.remove('hidden');
@@ -1160,6 +1288,40 @@ function openToolboxModal() {
   document.getElementById('tbPacking').onclick = openPackingModal;
   document.getElementById('tbCollab').onclick = openCollabModal;
   document.getElementById('tbCopyLine').onclick = () => { modal.classList.add('hidden'); copyPlainTextItinerary(); };
+  document.getElementById('tbReleaseNotes').onclick = openReleaseNotesModal;
+}
+
+function openReleaseNotesModal() {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between">
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)] inline-flex items-center gap-1.5">${icon('sparkles', 18)}<span>版本更新日誌</span></h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">關閉</button>
+    </div>
+    <div class="space-y-2.5">
+      ${RELEASE_NOTES.map((rel, idx) => `
+        <section class="ios-card p-4 space-y-2 ${idx === 0 ? 'border border-[var(--t-primary)]/40' : ''}">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono font-extrabold px-2.5 py-0.5 rounded-full ${
+                idx === 0 ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'
+              }">${esc(rel.version)}</span>
+              <span class="text-sm font-extrabold text-[var(--t-ink)]">${esc(rel.title)}</span>
+            </div>
+            <span class="text-[11px] font-mono text-[var(--t-muted)] shrink-0">${esc(rel.date)}</span>
+          </div>
+          <ul class="space-y-1 text-xs text-[var(--t-ink)] leading-relaxed pl-4 list-disc">
+            ${rel.items.map((line) => `<li>${esc(line)}</li>`).join('')}
+          </ul>
+        </section>
+      `).join('')}
+    </div>
+  `;
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
 }
 
 // =========================================================================
@@ -1902,6 +2064,9 @@ async function copyPlainTextItinerary() {
       if (it.flight) {
         const fl = it.flight;
         lines.push(`  [航班] ${fl.depTime || it.time} ${fl.flightNo} ${fl.airline || ''}（${fl.depAirport} → ${fl.arrAirport} ${fl.arrTime || ''}）`);
+      } else if (it.transit) {
+        const tr = it.transit;
+        lines.push(`  [交通] ${tr.depTime || it.time} ${tr.transitType || ''} ${tr.lineName || it.title}（${tr.depStation} → ${tr.arrStation} ${tr.arrTime || ''}）`);
       } else lines.push(`  • ${it.time} ${it.title}（${it.category}${it.transport ? `｜${it.transport}` : ''}）`);
       if (it.note) lines.push(`     備註：${it.note}`);
     });
@@ -2000,6 +2165,66 @@ function openEditItemModal(type, id) {
       item.transport = (fd.get('transport') || '').trim(); item.note = (fd.get('note') || '').trim();
       item.flight = { flightNo, airline, depAirport: (fd.get('depAirport') || '').trim(), depTerminal: (fd.get('depTerminal') || '').trim(), depTime, arrAirport: (fd.get('arrAirport') || '').trim(), arrTerminal: (fd.get('arrTerminal') || '').trim(), arrTime: (fd.get('arrTime') || '').trim(), bookingRef: (fd.get('bookingRef') || '').trim().toUpperCase() };
       modal.classList.add('hidden'); persist(); showToast('已更新航班');
+    };
+    return;
+  }
+
+  if (type === 'transit') {
+    const item = day.items.find((i) => i.id === id); if (!item) return;
+    const tr = item.transit || {};
+    box.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="flex items-center justify-between"><h2 class="text-base font-extrabold">編輯交通列車</h2><button id="closeModalBtn" class="text-sm font-bold text-[var(--t-primary)]">取消</button></div>
+      <form id="editRecordForm" class="ios-card p-4 space-y-2.5">
+        <div class="grid grid-cols-3 gap-2">
+          <select name="transitType" class="px-2 py-2 ios-input font-bold text-xs">
+            ${['新幹線', '特急電車', '地鐵／JR', '高速巴士', '渡輪', '包車接送'].map((t) => `<option ${tr.transitType === t ? 'selected' : ''}>${t}</option>`).join('')}
+          </select>
+          <input name="lineName" type="text" value="${esc(tr.lineName || item.title)}" required class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
+        </div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <input name="depStation" type="text" value="${esc(tr.depStation || '')}" required class="px-2 py-2 ios-input text-xs font-bold" />
+          <input name="depPlatform" type="text" value="${esc(tr.depPlatform || '')}" placeholder="月台" class="px-2 py-2 ios-input text-xs" />
+          <input name="depTime" type="text" value="${esc(tr.depTime || item.time)}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
+        </div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <input name="arrStation" type="text" value="${esc(tr.arrStation || '')}" required class="px-2 py-2 ios-input text-xs font-bold" />
+          <input name="arrPlatform" type="text" value="${esc(tr.arrPlatform || '')}" placeholder="出口" class="px-2 py-2 ios-input text-xs" />
+          <input name="arrTime" type="text" value="${esc(tr.arrTime || '')}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input name="seatInfo" type="text" value="${esc(tr.seatInfo || '')}" placeholder="車廂座位" class="px-3 py-2 ios-input text-sm" />
+          <input name="duration" type="text" value="${esc(item.transport || '')}" placeholder="車程時間" class="px-3 py-2 ios-input text-sm" />
+        </div>
+        <input name="note" type="text" value="${esc(item.note || '')}" placeholder="備註" class="w-full px-3 py-2 ios-input text-sm" />
+        <button type="submit" class="w-full py-3 rounded-xl kyoto-btn-primary text-sm font-extrabold">儲存修改</button>
+      </form>`;
+    modal.classList.remove('hidden');
+    document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+    document.getElementById('editRecordForm').onsubmit = (e) => {
+      e.preventDefault(); const fd = new FormData(e.target);
+      const transitType = fd.get('transitType') || '新幹線';
+      const lineName = (fd.get('lineName') || '').trim();
+      const depTime = (fd.get('depTime') || '').trim();
+      const depStation = (fd.get('depStation') || '').trim();
+      const arrStation = (fd.get('arrStation') || '').trim();
+      item.time = depTime || item.time;
+      item.title = lineName || `${depStation} → ${arrStation}`;
+      item.category = '交通';
+      item.transport = (fd.get('duration') || '').trim() || `${depStation} → ${arrStation}`;
+      item.note = (fd.get('note') || '').trim();
+      item.transit = {
+        transitType,
+        lineName,
+        depStation,
+        depPlatform: (fd.get('depPlatform') || '').trim(),
+        depTime,
+        arrStation,
+        arrPlatform: (fd.get('arrPlatform') || '').trim(),
+        arrTime: (fd.get('arrTime') || '').trim(),
+        seatInfo: (fd.get('seatInfo') || '').trim()
+      };
+      modal.classList.add('hidden'); persist(); showToast('已更新交通');
     };
     return;
   }
@@ -2104,12 +2329,31 @@ function render() {
   document.getElementById('headerDateRange').textContent = `${formatShortRange(trip.startDate, trip.endDate)}（共 ${trip.days.length} 天）`;
   updateHeaderClock();
 
+  const prevDayStrip = document.getElementById('dayPickerStrip');
+  if (prevDayStrip) ui.dayPickerScrollLeft = prevDayStrip.scrollLeft;
+
   const main = document.getElementById('appMain');
   if (ui.activeTab === 'trips') main.innerHTML = renderTrips();
   else if (ui.activeTab === 'itinerary') main.innerHTML = renderItinerary();
   else if (ui.activeTab === 'shopping') main.innerHTML = renderShopping();
   else if (ui.activeTab === 'expenses') main.innerHTML = renderExpenses();
   else if (ui.activeTab === 'nearby') main.innerHTML = renderNearby();
+
+  const nextDayStrip = document.getElementById('dayPickerStrip');
+  if (nextDayStrip) {
+    nextDayStrip.scrollLeft = ui.dayPickerScrollLeft || 0;
+    const activeDayBtn = nextDayStrip.querySelector(`[data-action="select-day"][data-idx="${ui.selectedDayIdx}"]`);
+    if (activeDayBtn) {
+      const btnLeft = activeDayBtn.offsetLeft;
+      const btnRight = btnLeft + activeDayBtn.offsetWidth;
+      const viewLeft = nextDayStrip.scrollLeft;
+      const viewRight = viewLeft + nextDayStrip.clientWidth;
+      if (btnLeft < viewLeft || btnRight > viewRight) {
+        activeDayBtn.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' });
+      }
+      ui.dayPickerScrollLeft = nextDayStrip.scrollLeft;
+    }
+  }
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     const active = btn.dataset.tab === ui.activeTab;
@@ -2137,7 +2381,7 @@ function bindDynamicEvents() {
 
   main.querySelectorAll('[data-action="switch-trip"]').forEach((btn) => {
     btn.onclick = () => {
-      workspace.activeTripId = btn.dataset.id; ui.selectedDayIdx = 0; ui.selectedWeatherCityKey = null; ui.selectedNearbyCityKey = null; ui.priceKeyword = ''; ui.activeTab = 'itinerary';
+      workspace.activeTripId = btn.dataset.id; ui.selectedDayIdx = 0; ui.dayPickerScrollLeft = 0; ui.selectedWeatherCityKey = null; ui.selectedNearbyCityKey = null; ui.priceKeyword = ''; ui.activeTab = 'itinerary';
       persist(); ensureWeatherForSelectedDay(); showToast(`已切換至「${getActiveTrip().tripTitle}」`);
     };
   });
@@ -2189,6 +2433,8 @@ function bindDynamicEvents() {
     };
   }
 
+  main.querySelectorAll('[data-action="open-release-notes"]').forEach((btn) => { btn.onclick = openReleaseNotesModal; });
+
   // Itinerary handlers
   main.querySelectorAll('[data-action="select-day"]').forEach((btn) => {
     btn.onclick = () => { ui.selectedDayIdx = Number(btn.dataset.idx); ui.selectedWeatherCityKey = null; ui.selectedNearbyCityKey = null; ui.showAddForm = false; render(); ensureWeatherForSelectedDay(); };
@@ -2234,6 +2480,34 @@ function bindDynamicEvents() {
       e.preventDefault(); const fd = new FormData(addSpotForm);
       trip.days[ui.selectedDayIdx].items.push({ id: 'it-' + Date.now(), time: fd.get('time'), title: fd.get('title'), category: fd.get('category'), transport: fd.get('transport'), note: fd.get('note'), mapsUrl: (fd.get('mapsUrl') || '').trim(), photos: ui.pendingSpotPhotos.slice(), addedBy: trip.currentUser });
       ui.pendingSpotPhotos = []; ui.showAddForm = false; persist(); showToast('已加入行程');
+    };
+  }
+  const addTransitForm = document.getElementById('addTransitForm');
+  if (addTransitForm) {
+    addTransitForm.onsubmit = (e) => {
+      e.preventDefault(); const fd = new FormData(addTransitForm);
+      const transitType = fd.get('transitType') || '新幹線';
+      const lineName = (fd.get('lineName') || '').trim();
+      const depTime = (fd.get('depTime') || '').trim();
+      const depStation = (fd.get('depStation') || '').trim();
+      const arrStation = (fd.get('arrStation') || '').trim();
+      trip.days[ui.selectedDayIdx].items.push({
+        id: 'it-tr-' + Date.now(), time: depTime || '09:30', title: lineName || `${depStation} → ${arrStation}`, category: '交通',
+        transport: (fd.get('duration') || '').trim() || `${depStation} → ${arrStation}`, note: (fd.get('note') || '').trim(), mapsUrl: '', photos: [],
+        transit: {
+          transitType,
+          lineName,
+          depStation,
+          depPlatform: (fd.get('depPlatform') || '').trim(),
+          depTime,
+          arrStation,
+          arrPlatform: (fd.get('arrPlatform') || '').trim(),
+          arrTime: (fd.get('arrTime') || '').trim(),
+          seatInfo: (fd.get('seatInfo') || '').trim()
+        },
+        addedBy: trip.currentUser
+      });
+      ui.showAddForm = false; persist(); showToast(`已加入${transitType} ${lineName}`);
     };
   }
   const addFlightForm = document.getElementById('addFlightForm');

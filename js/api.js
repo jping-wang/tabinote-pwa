@@ -1,7 +1,15 @@
 // Global free APIs (Open-Meteo weather with auto timezone + global geocoding + multi-currency exchange rate)
 import { getCountryProfile } from './countries.js';
 
-const WEATHER_CACHE_KEY = 'tabinote_weather_cache_v3';
+const WEATHER_CACHE_KEY = 'tabinote_weather_cache_v4';
+
+function shiftIsoYearBack(isoDate, yearsBack = 1) {
+  const [y, m, d] = String(isoDate).split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  const targetYear = y - yearsBack;
+  const safeDay = (m === 2 && d === 29) ? 28 : d;
+  return `${targetYear}-${String(m).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+}
 
 function weatherCodeToMeta(code) {
   if (code === 0) return { icon: '☀️', label: '晴朗無雲' };
@@ -37,7 +45,7 @@ export function buildOutfitAdvice(temp, feelsLike, rainProb) {
   return parts.join('；') + '。';
 }
 
-export async function fetchCityWeather(cityKey, customCities = {}, countryCode = 'JP') {
+export async function fetchCityWeather(cityKey, customCities = {}, countryCode = 'JP', isoDate = null) {
   const profile = getCountryProfile(countryCode);
   const allCities = { ...profile.cities, ...customCities };
   const fallbackCity = Object.values(profile.cities)[0] || { lat: 35.6762, lng: 139.6503 };
@@ -48,36 +56,93 @@ export async function fetchCityWeather(cityKey, customCities = {}, countryCode =
     cache = JSON.parse(localStorage.getItem(WEATHER_CACHE_KEY) || '{}');
   } catch (_) {}
 
-  const cacheId = `${countryCode}_${cityKey}`;
+  const dateKey = isoDate || 'today';
+  const cacheId = `${countryCode}_${cityKey}_${dateKey}`;
   const cached = cache[cacheId];
   if (cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000) {
     return cached.data;
   }
 
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lng}&current=temperature_2m,apparent_temperature,weather_code&daily=precipitation_probability_max,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lng}&current=temperature_2m,apparent_temperature,weather_code&daily=weather_code,precipitation_probability_max,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=16`;
     const res = await fetch(url);
     if (!res.ok) throw new Error('Weather API failed');
     const json = await res.json();
 
-    const temp = json.current?.temperature_2m ?? 18;
-    const feelsLike = json.current?.apparent_temperature ?? temp;
-    const rainProb = json.daily?.precipitation_probability_max?.[0] ?? 20;
-    const minT = json.daily?.temperature_2m_min?.[0] ?? temp - 3;
-    const maxT = json.daily?.temperature_2m_max?.[0] ?? temp + 3;
-    const meta = weatherCodeToMeta(json.current?.weather_code ?? 1);
+    const todayIso = json.current?.time?.slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const dailyTimes = json.daily?.time || [];
+    const targetIdx = isoDate ? dailyTimes.indexOf(isoDate) : 0;
 
-    const data = {
-      live: true,
-      timezone: json.timezone || profile.timezone,
-      icon: meta.icon,
-      condition: meta.label,
-      temp: `${Math.round(temp)}°C`,
-      range: `${Math.round(minT)}°–${Math.round(maxT)}°C`,
-      feelsLike: `${Math.round(feelsLike)}°C`,
-      rainProb,
-      advice: buildOutfitAdvice(temp, feelsLike, rainProb)
-    };
+    let data;
+    if (!isoDate || isoDate === todayIso) {
+      const temp = json.current?.temperature_2m ?? 18;
+      const feelsLike = json.current?.apparent_temperature ?? temp;
+      const rainProb = json.daily?.precipitation_probability_max?.[0] ?? 20;
+      const minT = json.daily?.temperature_2m_min?.[0] ?? temp - 3;
+      const maxT = json.daily?.temperature_2m_max?.[0] ?? temp + 3;
+      const meta = weatherCodeToMeta(json.current?.weather_code ?? 1);
+      data = {
+        live: true,
+        sourceLabel: '即時',
+        timezone: json.timezone || profile.timezone,
+        icon: meta.icon,
+        condition: meta.label,
+        temp: `${Math.round(temp)}°C`,
+        range: `${Math.round(minT)}°–${Math.round(maxT)}°C`,
+        feelsLike: `${Math.round(feelsLike)}°C`,
+        rainProb,
+        advice: buildOutfitAdvice(temp, feelsLike, rainProb)
+      };
+    } else if (targetIdx >= 0) {
+      const minT = json.daily.temperature_2m_min?.[targetIdx] ?? 15;
+      const maxT = json.daily.temperature_2m_max?.[targetIdx] ?? 22;
+      const avgT = (minT + maxT) / 2;
+      const rainProb = json.daily.precipitation_probability_max?.[targetIdx] ?? 20;
+      const meta = weatherCodeToMeta(json.daily.weather_code?.[targetIdx] ?? 1);
+      data = {
+        live: true,
+        sourceLabel: '預報',
+        timezone: json.timezone || profile.timezone,
+        icon: meta.icon,
+        condition: meta.label,
+        temp: `${Math.round(minT)}°–${Math.round(maxT)}°C`,
+        range: `${Math.round(minT)}°–${Math.round(maxT)}°C`,
+        feelsLike: `${Math.round(avgT)}°C`,
+        rainProb,
+        advice: buildOutfitAdvice(avgT, minT, rainProb)
+      };
+    } else {
+      // Outside 16-day forecast window: fetch exact historical date or last year's same date
+      let queryDate = isoDate;
+      const isFutureBeyondWindow = isoDate > todayIso;
+      if (isFutureBeyondWindow) {
+        queryDate = shiftIsoYearBack(isoDate, 1);
+        if (queryDate >= todayIso) queryDate = shiftIsoYearBack(isoDate, 2);
+      }
+      const archUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${city.lat}&longitude=${city.lng}&start_date=${queryDate}&end_date=${queryDate}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto`;
+      const archRes = await fetch(archUrl);
+      if (!archRes.ok) throw new Error('Archive API failed');
+      const archJson = await archRes.json();
+      const minT = archJson.daily?.temperature_2m_min?.[0];
+      const maxT = archJson.daily?.temperature_2m_max?.[0];
+      if (minT === undefined || maxT === undefined) throw new Error('No archive weather');
+      const avgT = (minT + maxT) / 2;
+      const precip = archJson.daily?.precipitation_sum?.[0] ?? 0;
+      const rainProb = precip > 5 ? 70 : precip > 0.5 ? 45 : 15;
+      const meta = weatherCodeToMeta(archJson.daily?.weather_code?.[0] ?? 1);
+      data = {
+        live: true,
+        sourceLabel: isFutureBeyondWindow ? '往年同期' : '歷史',
+        timezone: archJson.timezone || json.timezone || profile.timezone,
+        icon: meta.icon,
+        condition: meta.label,
+        temp: `${Math.round(minT)}°–${Math.round(maxT)}°C`,
+        range: `${Math.round(minT)}°–${Math.round(maxT)}°C`,
+        feelsLike: `${Math.round(avgT)}°C`,
+        rainProb,
+        advice: buildOutfitAdvice(avgT, minT, rainProb)
+      };
+    }
 
     cache[cacheId] = { fetchedAt: Date.now(), data };
     localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(cache));
@@ -89,6 +154,7 @@ export async function fetchCityWeather(cityKey, customCities = {}, countryCode =
     const fallbackRain = isWarm ? 40 : 20;
     return {
       live: false,
+      sourceLabel: '預估',
       timezone: profile.timezone,
       icon: isWarm ? '🌤️' : '⛅',
       condition: '離線預估',
