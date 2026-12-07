@@ -15,9 +15,18 @@ import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v22';
+const APP_VERSION = 'v23';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v23',
+    date: '2026-12-07',
+    title: '可移除旅伴與記帳支援台幣幣別',
+    items: [
+      '「共同編輯」的編輯者名單新增「✕」可移除旅伴（至少保留 1 位，並支援 5 秒誤刪復原）。',
+      '新增與編輯記帳支援切換「當地貨幣」或「台幣 (TWD)」，刷台幣買網卡、門票可直接輸入台幣並自動換算分帳。'
+    ]
+  },
   {
     version: 'v22',
     date: '2026-12-06',
@@ -180,6 +189,16 @@ function selectTodayIfInTrip() {
 // --- Utilities ---
 const fmt = (n) => Number(n || 0).toLocaleString('zh-TW');
 const toTwd = (amt) => Math.round((Number(amt) || 0) * getActiveTrip().exchangeRate);
+function toLocalFromTwd(twdAmt) {
+  const rate = getActiveTrip().exchangeRate || 1;
+  if (rate <= 0) return 0;
+  const raw = (Number(twdAmt) || 0) / rate;
+  return rate >= 5 ? Number(raw.toFixed(2)) : Math.round(raw);
+}
+function getExpenseTwd(e) {
+  if (e?.inputCurrency === 'TWD' && e.inputAmount != null) return Math.round(Number(e.inputAmount) || 0);
+  return toTwd(e?.amountJpy);
+}
 const esc = (str) => String(str ?? '')
   .replace(/&/g, '&amp;')
   .replace(/</g, '&lt;')
@@ -1071,6 +1090,7 @@ function renderExpenses() {
   const profile = getActiveProfile();
   const cur = getCurrency();
   const totalAmt = trip.expenses.reduce((s, e) => s + (Number(e.amountJpy) || 0), 0);
+  const totalTwd = trip.expenses.reduce((s, e) => s + getExpenseTwd(e), 0);
   const budgetPct = Math.min(100, Math.round((totalAmt / (trip.budgetJpy || 1)) * 100));
   const { transfers } = calculateSplitSettlements(trip.expenses, trip.members);
   const defAmt = profile.defaultConvAmount || 100;
@@ -1084,7 +1104,7 @@ function renderExpenses() {
         <div>
           <div class="text-xs font-bold text-[var(--t-muted)]">累計花費（預算 ${esc(cur.symbol)}${fmt(trip.budgetJpy)}）</div>
           <div class="text-xl font-extrabold font-mono text-[var(--t-ink)] mt-0.5">
-            ${esc(cur.symbol)}${fmt(totalAmt)} <span class="text-sm text-[var(--t-primary)]">台幣 $${fmt(toTwd(totalAmt))}</span>
+            ${esc(cur.symbol)}${fmt(totalAmt)} <span class="text-sm text-[var(--t-primary)]">台幣 $${fmt(totalTwd)}</span>
           </div>
         </div>
         <button data-action="refresh-rate" class="shrink-0 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">
@@ -1161,21 +1181,26 @@ function renderExpenses() {
 
     ${ui.showAddExpense ? `
       <form id="addExpenseForm" class="ios-card p-4 space-y-2.5">
-        <input name="title" type="text" placeholder="花費項目（例：午餐、交通票）" required class="w-full px-3.5 py-2.5 ios-input text-sm" />
+        <input name="title" type="text" placeholder="花費項目（例：午餐、交通票、網卡）" required class="w-full px-3.5 py-2.5 ios-input text-sm" />
+        <div class="grid grid-cols-3 gap-2">
+          <select id="addExpCurrency" name="inputCurrency" class="px-2.5 py-2.5 ios-input font-bold text-xs">
+            <option value="LOCAL">${esc(cur.code)} (${esc(cur.symbol)})</option>
+            <option value="TWD">台幣 (TWD)</option>
+          </select>
+          <input id="addExpAmount" name="amount" type="number" step="any" placeholder="輸入金額" required class="col-span-2 px-3 py-2.5 ios-input font-mono font-bold text-sm" />
+        </div>
+        <div id="addExpPreview" class="text-[11px] font-mono font-bold text-[var(--t-muted)] px-1 hidden"></div>
         <div class="grid grid-cols-2 gap-2">
-          <input name="amountJpy" type="number" step="any" placeholder="${esc(cur.name)}金額 (${esc(cur.symbol)})" required class="px-3 py-2.5 ios-input font-mono font-bold text-sm" />
           <select name="category" class="px-3 py-2.5 ios-input font-bold text-sm">
             <option>美食</option><option>交通</option><option>購物</option><option>住宿</option><option>門票</option><option>伴手禮</option>
           </select>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
           <select name="payment" class="px-3 py-2.5 ios-input font-bold text-sm">
             ${(profile.paymentOptions || ['現金', '信用卡']).map((pm) => `<option>${esc(pm)}</option>`).join('')}
           </select>
-          <select name="paidBy" class="px-3 py-2.5 ios-input font-bold text-sm">
-            ${trip.members.map((m) => `<option value="${esc(m)}" ${m === trip.currentUser ? 'selected' : ''}>${esc(m)}先付</option>`).join('')}
-          </select>
         </div>
+        <select name="paidBy" class="w-full px-3 py-2.5 ios-input font-bold text-sm">
+          ${trip.members.map((m) => `<option value="${esc(m)}" ${m === trip.currentUser ? 'selected' : ''}>${esc(m)}先付</option>`).join('')}
+        </select>
         <div class="flex flex-wrap items-center gap-2 text-xs font-bold text-[var(--t-ink)]">
           <span>分攤：</span>
           ${trip.members.map((m) => `
@@ -1204,8 +1229,13 @@ function renderExpenses() {
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
             <div class="text-right font-mono">
-              <div class="text-sm font-extrabold text-[var(--t-ink)]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
-              <div class="text-[11px] text-[var(--t-muted)]">$${fmt(toTwd(e.amountJpy))}</div>
+              ${e.inputCurrency === 'TWD' ? `
+                <div class="text-sm font-extrabold text-[var(--t-primary)]">台幣 $${fmt(getExpenseTwd(e))}</div>
+                <div class="text-[11px] text-[var(--t-muted)]">≈ ${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
+              ` : `
+                <div class="text-sm font-extrabold text-[var(--t-ink)]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
+                <div class="text-[11px] text-[var(--t-muted)]">$${fmt(getExpenseTwd(e))}</div>
+              `}
             </div>
             <button data-action="edit-item" data-type="expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)]">${icon('edit', 14)}</button>
             <button data-action="delete-expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
@@ -1676,11 +1706,17 @@ function openCollabModal() {
     <div class="ios-card p-4 space-y-3">
       <div class="text-sm font-extrabold text-[var(--t-ink)]">1. 編輯者身份</div>
       <div class="flex flex-wrap gap-2">
-        ${trip.members.map((m) => `
-          <button data-action="switch-user" data-member="${esc(m)}" class="text-sm px-3.5 py-1.5 rounded-full font-bold transition ${
-            trip.currentUser === m ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-bg)] text-[var(--t-ink)]'
-          }">${esc(m)}${trip.currentUser === m ? ' ✓' : ''}</button>
-        `).join('')}
+        ${trip.members.map((m) => {
+          const isCur = trip.currentUser === m;
+          const canRemove = trip.members.length > 1;
+          return `
+            <div class="inline-flex items-center rounded-full overflow-hidden transition ${
+              isCur ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-bg)] text-[var(--t-ink)]'
+            }">
+              <button type="button" data-action="switch-user" data-member="${esc(m)}" class="text-sm pl-3.5 ${canRemove ? 'pr-2' : 'pr-3.5'} py-1.5 font-bold">${esc(m)}${isCur ? ' ✓' : ''}</button>
+              ${canRemove ? `<button type="button" data-action="remove-member" data-member="${esc(m)}" class="pr-2.5 pl-1 py-1.5 text-xs font-extrabold opacity-75 hover:opacity-100" title="移除旅伴">✕</button>` : ''}
+            </div>`;
+        }).join('')}
       </div>
       <form id="addMemberForm" class="flex gap-2">
         <input name="memberName" type="text" placeholder="新增旅伴姓名" required class="flex-1 px-3 py-2 ios-input text-sm" />
@@ -1736,6 +1772,25 @@ function openCollabModal() {
 
   box.querySelectorAll('[data-action="switch-user"]').forEach((btn) => {
     btn.onclick = () => { trip.currentUser = btn.dataset.member; persist(); openCollabModal(); showToast(`已切換為「${trip.currentUser}」`); };
+  });
+  box.querySelectorAll('[data-action="remove-member"]').forEach((btn) => {
+    btn.onclick = () => {
+      if (trip.members.length <= 1) { showToast('至少需保留 1 位旅伴'); return; }
+      const name = btn.dataset.member;
+      const idx = trip.members.indexOf(name);
+      if (idx < 0) return;
+      const usedInExp = trip.expenses.some((e) => e.paidBy === name || (Array.isArray(e.splitBetween) && e.splitBetween.includes(name)));
+      if (usedInExp && !confirm(`「${name}」在記帳中有分帳紀錄，移除後歷史紀錄仍會保留，但不會出現在新記帳選項中。確定移除嗎？`)) return;
+      const prevUser = trip.currentUser;
+      trip.members.splice(idx, 1);
+      if (trip.currentUser === name) trip.currentUser = trip.members[0];
+      persist(); openCollabModal();
+      showToast(`已移除旅伴「${name}」`, () => {
+        if (!trip.members.includes(name)) trip.members.splice(Math.min(idx, trip.members.length), 0, name);
+        if (prevUser === name) trip.currentUser = name;
+        persist(); openCollabModal(); showToast(`已復原旅伴「${name}」`);
+      });
+    };
   });
   document.getElementById('addMemberForm').onsubmit = (e) => {
     e.preventDefault();
@@ -2260,12 +2315,14 @@ function exportExpensesCsv() {
   const trip = getActiveTrip();
   const cur = getCurrency();
   const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['日期', '花費項目', '分類', '付款方式', '墊付人', '分攤對象', `${cur.name}(${cur.code})`, '約合台幣(TWD)'].map(csvEsc).join(',')];
+  const rows = [['日期', '花費項目', '分類', '付款方式', '墊付人', '分攤對象', '記帳幣別', `${cur.name}(${cur.code})`, '台幣(TWD)'].map(csvEsc).join(',')];
   trip.expenses.forEach((e) => {
-    rows.push([e.date, e.title, e.category, e.payment, e.paidBy || '我', (e.splitBetween || [e.paidBy || '我']).join('、'), e.amountJpy, toTwd(e.amountJpy)].map(csvEsc).join(','));
+    const isTwd = e.inputCurrency === 'TWD';
+    rows.push([e.date, e.title, e.category, e.payment, e.paidBy || '我', (e.splitBetween || [e.paidBy || '我']).join('、'), isTwd ? 'TWD' : cur.code, e.amountJpy, getExpenseTwd(e)].map(csvEsc).join(','));
   });
   const totalAmt = trip.expenses.reduce((s, e) => s + (Number(e.amountJpy) || 0), 0);
-  rows.push(['合計', '', '', '', '', '', totalAmt, toTwd(totalAmt)].map(csvEsc).join(','));
+  const totalTwd = trip.expenses.reduce((s, e) => s + getExpenseTwd(e), 0);
+  rows.push(['合計', '', '', '', '', '', '', totalAmt, totalTwd].map(csvEsc).join(','));
   const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `TabiNote-記帳-${trip.startDate || 'trip'}.csv`; a.click();
   showToast('已下載 Excel 記帳報表 (.csv)');
@@ -2437,6 +2494,8 @@ function openEditItemModal(type, id) {
   if (type === 'expense') {
     const exp = trip.expenses.find((e) => e.id === id); if (!exp) return;
     const splitSet = new Set(exp.splitBetween || [exp.paidBy || '我']);
+    const isTwd = exp.inputCurrency === 'TWD';
+    const displayAmount = isTwd && exp.inputAmount != null ? exp.inputAmount : exp.amountJpy;
     box.innerHTML = `
       <div class="ios-sheet-handle"></div>
       <div class="flex items-center justify-between"><h2 class="text-base font-extrabold">編輯花費</h2><button id="closeModalBtn" class="text-sm font-bold text-[var(--t-primary)]">取消</button></div>
@@ -2445,13 +2504,17 @@ function openEditItemModal(type, id) {
           <input name="date" type="text" value="${esc(exp.date)}" required class="px-2.5 py-2 ios-input font-mono text-sm font-bold" />
           <input name="title" type="text" value="${esc(exp.title)}" required class="col-span-2 px-3 py-2 ios-input font-semibold" />
         </div>
-        <div class="grid grid-cols-2 gap-2">
-          <input name="amountJpy" type="number" step="any" value="${exp.amountJpy}" required class="px-3 py-2 ios-input font-mono font-bold text-sm" />
-          <select name="category" class="px-3 py-2 ios-input font-bold text-sm">${['美食', '交通', '購物', '住宿', '門票', '伴手禮'].map((c) => `<option ${exp.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
+        <div class="grid grid-cols-3 gap-2">
+          <select name="inputCurrency" class="px-2 py-2 ios-input font-bold text-xs">
+            <option value="LOCAL" ${!isTwd ? 'selected' : ''}>${esc(cur.code)} (${esc(cur.symbol)})</option>
+            <option value="TWD" ${isTwd ? 'selected' : ''}>台幣 (TWD)</option>
+          </select>
+          <input name="amount" type="number" step="any" value="${displayAmount}" required class="col-span-2 px-3 py-2 ios-input font-mono font-bold text-sm" />
         </div>
-        <div class="grid grid-cols-2 gap-2">
-          <select name="payment" class="px-3 py-2 ios-input font-bold text-sm">${(profile.paymentOptions || ['現金', '信用卡']).map((pm) => `<option ${exp.payment === pm ? 'selected' : ''}>${esc(pm)}</option>`).join('')}</select>
-          <select name="paidBy" class="px-3 py-2 ios-input font-bold text-sm">${trip.members.map((m) => `<option value="${esc(m)}" ${m === exp.paidBy ? 'selected' : ''}>${esc(m)}先付</option>`).join('')}</select>
+        <div class="grid grid-cols-3 gap-2">
+          <select name="category" class="px-2 py-2 ios-input font-bold text-sm">${['美食', '交通', '購物', '住宿', '門票', '伴手禮'].map((c) => `<option ${exp.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
+          <select name="payment" class="px-2 py-2 ios-input font-bold text-sm">${(profile.paymentOptions || ['現金', '信用卡']).map((pm) => `<option ${exp.payment === pm ? 'selected' : ''}>${esc(pm)}</option>`).join('')}</select>
+          <select name="paidBy" class="px-2 py-2 ios-input font-bold text-sm">${trip.members.map((m) => `<option value="${esc(m)}" ${m === exp.paidBy ? 'selected' : ''}>${esc(m)}先付</option>`).join('')}</select>
         </div>
         <div class="flex flex-wrap gap-2 text-xs font-bold">
           ${trip.members.map((m) => `<label class="flex items-center gap-1 bg-[var(--t-bg)] px-2.5 py-1 rounded-full"><input type="checkbox" name="splitBetween" value="${esc(m)}" ${splitSet.has(m) ? 'checked' : ''} class="w-4 h-4 accent-[var(--t-primary)]" /><span>${esc(m)}</span></label>`).join('')}
@@ -2463,7 +2526,11 @@ function openEditItemModal(type, id) {
     document.getElementById('editRecordForm').onsubmit = (e) => {
       e.preventDefault(); const fd = new FormData(e.target);
       const splitBetween = fd.getAll('splitBetween'); const paidBy = fd.get('paidBy') || trip.currentUser;
-      exp.date = (fd.get('date') || '').trim(); exp.title = (fd.get('title') || '').trim(); exp.amountJpy = Number(fd.get('amountJpy')) || 0;
+      const inCur = fd.get('inputCurrency') || 'LOCAL';
+      const rawAmt = Number(fd.get('amount')) || 0;
+      exp.date = (fd.get('date') || '').trim(); exp.title = (fd.get('title') || '').trim();
+      exp.inputCurrency = inCur; exp.inputAmount = rawAmt;
+      exp.amountJpy = inCur === 'TWD' ? toLocalFromTwd(rawAmt) : rawAmt;
       exp.category = fd.get('category'); exp.payment = fd.get('payment'); exp.paidBy = paidBy; exp.splitBetween = splitBetween.length ? splitBetween : [paidBy];
       modal.classList.add('hidden'); persist(); showToast('已更新花費');
     };
@@ -2795,11 +2862,29 @@ function bindDynamicEvents() {
   }
   const addExpForm = document.getElementById('addExpenseForm');
   if (addExpForm) {
+    const curSel = document.getElementById('addExpCurrency');
+    const amtInput = document.getElementById('addExpAmount');
+    const previewEl = document.getElementById('addExpPreview');
+    const updateExpPreview = () => {
+      if (!curSel || !amtInput || !previewEl) return;
+      const v = parseFloat(amtInput.value);
+      if (!v || v <= 0) { previewEl.classList.add('hidden'); return; }
+      previewEl.classList.remove('hidden');
+      previewEl.textContent = curSel.value === 'TWD'
+        ? `約合 ${cur.name} ${cur.symbol}${fmt(toLocalFromTwd(v))}（依目前匯率 ${trip.exchangeRate} 換算分帳）`
+        : `約合台幣 $${fmt(toTwd(v))}`;
+    };
+    if (curSel) curSel.onchange = updateExpPreview;
+    if (amtInput) amtInput.oninput = updateExpPreview;
+
     addExpForm.onsubmit = (e) => {
       e.preventDefault(); const fd = new FormData(addExpForm);
-      const splitBetween = fd.getAll('splitBetween'), paidBy = fd.get('paidBy') || trip.currentUser, amt = Number(fd.get('amountJpy')) || 0;
-      trip.expenses.push({ id: 'ex-' + Date.now(), date: trip.days[ui.selectedDayIdx].date, title: fd.get('title'), category: fd.get('category'), amountJpy: amt, payment: fd.get('payment'), paidBy, splitBetween: splitBetween.length ? splitBetween : [paidBy] });
-      ui.showAddExpense = false; persist(); showToast(`已記帳 ${cur.symbol}${fmt(amt)}`);
+      const splitBetween = fd.getAll('splitBetween'), paidBy = fd.get('paidBy') || trip.currentUser;
+      const inCur = fd.get('inputCurrency') || 'LOCAL';
+      const rawAmt = Number(fd.get('amount')) || 0;
+      const amountJpy = inCur === 'TWD' ? toLocalFromTwd(rawAmt) : rawAmt;
+      trip.expenses.push({ id: 'ex-' + Date.now(), date: trip.days[ui.selectedDayIdx].date, title: fd.get('title'), category: fd.get('category'), amountJpy, inputCurrency: inCur, inputAmount: rawAmt, payment: fd.get('payment'), paidBy, splitBetween: splitBetween.length ? splitBetween : [paidBy] });
+      ui.showAddExpense = false; persist(); showToast(inCur === 'TWD' ? `已記帳 台幣 $${fmt(rawAmt)}` : `已記帳 ${cur.symbol}${fmt(rawAmt)}`);
     };
   }
   main.querySelectorAll('[data-action="delete-expense"]').forEach((btn) => {
