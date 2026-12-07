@@ -115,6 +115,23 @@ body {
   padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
 }
 
+body.modal-open {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+#modalOverlay {
+  overscroll-behavior: contain;
+  touch-action: none;
+}
+
+#modalContent {
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  will-change: transform;
+}
+
 button, a, input, select {
   touch-action: manipulation;
 }

@@ -15,9 +15,18 @@ import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v23';
+const APP_VERSION = 'v24';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v24',
+    date: '2026-12-07',
+    title: '修正彈窗下拉關閉手勢',
+    items: [
+      '修正工具箱、共同編輯等底部彈窗在頂部下拉時會帶動整個背景頁面的問題。',
+      '正式支援在彈窗頂部向下滑動即可流暢關閉選單。'
+    ]
+  },
   {
     version: 'v23',
     date: '2026-12-07',
@@ -2922,6 +2931,84 @@ document.querySelectorAll('.nav-btn').forEach((btn) => {
 });
 document.getElementById('openTripManagerBtn').onclick = () => { ui.activeTab = 'trips'; render(); };
 document.getElementById('openToolboxBtn').onclick = openToolboxModal;
+
+// Lock background page scroll & enable smooth swipe-down-to-close on bottom sheet modals
+(() => {
+  const overlay = document.getElementById('modalOverlay');
+  const content = document.getElementById('modalContent');
+  if (!overlay || !content) return;
+
+  const syncModalBodyLock = () => {
+    const isOpen = !overlay.classList.contains('hidden');
+    document.body.classList.toggle('modal-open', isOpen);
+    content.style.transition = '';
+    content.style.transform = '';
+    if (isOpen) content.scrollTop = 0;
+  };
+  new MutationObserver(syncModalBodyLock).observe(overlay, { attributes: true, attributeFilter: ['class'] });
+
+  let startY = 0;
+  let startX = 0;
+  let dragY = 0;
+  let dragging = false;
+  let startTime = 0;
+
+  content.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    if (e.target.closest('input, select, textarea')) return;
+    if (content.scrollTop > 2) return;
+    startY = e.touches[0].clientY;
+    startX = e.touches[0].clientX;
+    dragY = 0;
+    dragging = false;
+    startTime = Date.now();
+  }, { passive: true });
+
+  content.addEventListener('touchmove', (e) => {
+    if (!startY || e.touches.length !== 1) return;
+    const dy = e.touches[0].clientY - startY;
+    const dx = e.touches[0].clientX - startX;
+    if (!dragging) {
+      if (dy > 8 && dy > Math.abs(dx) && content.scrollTop <= 0) {
+        dragging = true;
+        content.style.transition = 'none';
+      } else if (dy < -4 || Math.abs(dx) > 12) {
+        startY = 0;
+        return;
+      }
+    }
+    if (dragging && dy > 0) {
+      e.preventDefault();
+      dragY = dy;
+      content.style.transform = `translateY(${dy}px)`;
+    }
+  }, { passive: false });
+
+  const finishDrag = () => {
+    if (!dragging) { startY = 0; return; }
+    const elapsed = Math.max(1, Date.now() - startTime);
+    const shouldClose = dragY > 85 || (dragY > 36 && dragY / elapsed > 0.45);
+    dragging = false;
+    startY = 0;
+    if (shouldClose) {
+      content.style.transition = 'transform 0.18s ease-out';
+      content.style.transform = 'translateY(100%)';
+      setTimeout(() => {
+        const closeBtn = document.getElementById('closeModalBtn');
+        if (closeBtn) closeBtn.click();
+        else overlay.classList.add('hidden');
+        content.style.transition = '';
+        content.style.transform = '';
+      }, 170);
+    } else {
+      content.style.transition = 'transform 0.2s ease-out';
+      content.style.transform = 'translateY(0)';
+    }
+  };
+
+  content.addEventListener('touchend', finishDrag, { passive: true });
+  content.addEventListener('touchcancel', finishDrag, { passive: true });
+})();
 
 document.getElementById('headerTimeStrip').onclick = () => {
   const order = ['auto', 'day', 'night'];
