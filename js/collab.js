@@ -1,16 +1,16 @@
-// Collaborative Editing Engine — LocalStorage + BroadcastChannel + LINE Share + Firebase Realtime Database SSE
+// Collaborative Editing Engine — LocalStorage + BroadcastChannel + LINE Share + Multi-Profile Cloud Sync (Supabase & Firebase)
 import { normalizeWorkspaceState } from './data.js';
 
 const STORAGE_KEY = 'tabinote_trip_state_v1';
 const CLOUD_CFG_KEY = 'tabinote_cloud_cfg_v2';
+const CLOUD_PROFILES_KEY = 'tabinote_cloud_profiles_v1';
 const LEGACY_CLOUD_CFG_KEY = 'tabinote_cloud_cfg_v1';
 
-function sanitizeFirebaseUrl(raw) {
+function sanitizeCloudUrl(raw) {
   let u = String(raw || '').trim();
   if (!u) return '';
   if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
-  u = u.replace(/\/+$/, '').replace(/\.json$/i, '');
-  return u;
+  return u.replace(/\/+$/, '').replace(/\.json$/i, '');
 }
 
 function sanitizeRoomId(raw) {
@@ -30,12 +30,28 @@ function decodeBase64Utf8(b64) {
   return decodeURIComponent(escape(atob(b64)));
 }
 
+function normalizeProfile(raw = {}) {
+  const url = sanitizeCloudUrl(raw.url);
+  const provider = raw.provider === 'supabase' || (/supabase\.co/i.test(url) && raw.provider !== 'firebase')
+    ? 'supabase'
+    : 'firebase';
+  return {
+    id: raw.id || `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: String(raw.name || '').trim() || (provider === 'supabase' ? 'Supabase 雲端' : 'Firebase 雲端'),
+    provider,
+    url,
+    anonKey: String(raw.anonKey || '').trim(),
+    roomId: sanitizeRoomId(raw.roomId)
+  };
+}
+
 export class CollabEngine {
   constructor(initialFactory, onExternalUpdate) {
     this.initialFactory = initialFactory;
     this.onExternalUpdate = onExternalUpdate;
     this.channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('tabinote_sync_v2') : null;
-    this.cloudCfg = this.loadCloudConfig();
+    this.cloudStore = this.loadCloudProfilesStore();
+    this.cloudCfg = this.getActiveCloudProfile() || { id: '', name: '', provider: 'supabase', url: '', anonKey: '', roomId: '' };
     this.eventSource = null;
     this.pollTimer = null;
     this.getCurrentTimestamp = () => 0;
@@ -58,13 +74,20 @@ export class CollabEngine {
   loadState() {
     let joinedCloudInvite = false;
 
-    // 1. One-click family Firebase invite link (#cloud=...)
+    // 1. One-click family cloud invite link (#cloud=...)
     if (window.location.hash.startsWith('#cloud=')) {
       try {
         const encoded = window.location.hash.slice(7);
         const cfg = JSON.parse(decodeBase64Utf8(encoded));
         if (cfg && cfg.u && cfg.r) {
-          this.saveCloudConfig({ provider: 'firebase', url: cfg.u, roomId: cfg.r });
+          const provider = cfg.p === 'supabase' ? 'supabase' : 'firebase';
+          this.saveCloudProfile({
+            name: cfg.n || '家人雲端群組',
+            provider,
+            url: cfg.u,
+            anonKey: cfg.k || '',
+            roomId: cfg.r
+          });
           joinedCloudInvite = true;
         }
         history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -127,7 +150,6 @@ export class CollabEngine {
   }
 
   createShareUrl(state) {
-    // Strip heavy base64 photos & ticket screenshots so LINE share links stay compact and never truncate
     let strippedCount = 0;
     const lite = JSON.parse(JSON.stringify(state));
     (lite.trips || []).forEach((t) => {
@@ -156,10 +178,14 @@ export class CollabEngine {
   createCloudInviteUrl() {
     if (!this.isCloudEnabled()) return '';
     const payload = {
-      p: 'firebase',
+      p: this.cloudCfg.provider || 'firebase',
       u: this.cloudCfg.url,
-      r: this.cloudCfg.roomId
+      r: this.cloudCfg.roomId,
+      n: this.cloudCfg.name || ''
     };
+    if (payload.p === 'supabase' && this.cloudCfg.anonKey) {
+      payload.k = this.cloudCfg.anonKey;
+    }
     const b64 = encodeBase64Utf8(JSON.stringify(payload));
     return `${window.location.origin}${window.location.pathname}#cloud=${b64}`;
   }
@@ -174,48 +200,103 @@ export class CollabEngine {
     return parsed;
   }
 
-  // --- Cloud Config (Firebase Realtime Database) ---
-  loadCloudConfig() {
+  // --- Multi-Profile Cloud Configs (Supabase & Firebase) ---
+  loadCloudProfilesStore() {
     try {
-      const saved = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
-      if (saved && typeof saved === 'object') {
-        return {
-          provider: 'firebase',
-          url: sanitizeFirebaseUrl(saved.url),
-          roomId: sanitizeRoomId(saved.roomId)
-        };
+      const store = JSON.parse(localStorage.getItem(CLOUD_PROFILES_KEY) || 'null');
+      if (store && Array.isArray(store.profiles)) {
+        const profiles = store.profiles.map(normalizeProfile).filter((p) => p.url && p.roomId);
+        return { activeId: store.activeId || '', profiles };
       }
-      // Cleanly clear legacy Supabase placeholder defaults
-      const legacy = JSON.parse(localStorage.getItem(LEGACY_CLOUD_CFG_KEY) || 'null');
-      if (legacy && legacy.url && /firebase(database\.app|io\.com)/i.test(legacy.url)) {
-        return {
-          provider: 'firebase',
-          url: sanitizeFirebaseUrl(legacy.url),
-          roomId: sanitizeRoomId(legacy.roomId)
-        };
+      // Migrate from v2 or v1 single config
+      for (const key of [CLOUD_CFG_KEY, LEGACY_CLOUD_CFG_KEY]) {
+        const legacy = JSON.parse(localStorage.getItem(key) || 'null');
+        if (legacy && legacy.url && legacy.roomId) {
+          const prof = normalizeProfile({
+            id: 'cp-migrated',
+            name: legacy.name || (/supabase\.co/i.test(legacy.url) ? '預設 Supabase' : '預設家庭雲端'),
+            provider: legacy.provider || (/supabase\.co/i.test(legacy.url) ? 'supabase' : 'firebase'),
+            url: legacy.url,
+            anonKey: legacy.anonKey || '',
+            roomId: legacy.roomId
+          });
+          const migrated = { activeId: prof.id, profiles: [prof] };
+          localStorage.setItem(CLOUD_PROFILES_KEY, JSON.stringify(migrated));
+          return migrated;
+        }
       }
     } catch (_) {}
-    return { provider: 'firebase', url: '', roomId: '' };
+    return { activeId: '', profiles: [] };
+  }
+
+  saveCloudProfilesStore() {
+    localStorage.setItem(CLOUD_PROFILES_KEY, JSON.stringify(this.cloudStore));
+  }
+
+  getCloudProfiles() {
+    return this.cloudStore.profiles.slice();
+  }
+
+  getActiveCloudProfile() {
+    if (!this.cloudStore.activeId) return null;
+    return this.cloudStore.profiles.find((p) => p.id === this.cloudStore.activeId) || null;
+  }
+
+  saveCloudProfile(cfg) {
+    const normalized = normalizeProfile(cfg);
+    // Match by explicit id or same provider+url+roomId
+    const existingIdx = this.cloudStore.profiles.findIndex(
+      (p) => (cfg.id && p.id === cfg.id) || (p.provider === normalized.provider && p.url === normalized.url && p.roomId === normalized.roomId)
+    );
+    if (existingIdx >= 0) {
+      normalized.id = this.cloudStore.profiles[existingIdx].id;
+      this.cloudStore.profiles[existingIdx] = normalized;
+    } else {
+      this.cloudStore.profiles.push(normalized);
+    }
+    this.cloudStore.activeId = normalized.id;
+    this.cloudCfg = normalized;
+    this.saveCloudProfilesStore();
+    return normalized;
+  }
+
+  switchCloudProfile(id) {
+    this.stopCloudSync();
+    const found = this.cloudStore.profiles.find((p) => p.id === id) || null;
+    this.cloudStore.activeId = found ? found.id : '';
+    this.cloudCfg = found || { id: '', name: '', provider: 'supabase', url: '', anonKey: '', roomId: '' };
+    this.lastSyncAt = null;
+    this.saveCloudProfilesStore();
+    return found;
+  }
+
+  deleteCloudProfile(id) {
+    this.cloudStore.profiles = this.cloudStore.profiles.filter((p) => p.id !== id);
+    if (this.cloudStore.activeId === id) {
+      this.stopCloudSync();
+      this.cloudStore.activeId = '';
+      this.cloudCfg = { id: '', name: '', provider: 'supabase', url: '', anonKey: '', roomId: '' };
+      this.lastSyncAt = null;
+    }
+    this.saveCloudProfilesStore();
   }
 
   saveCloudConfig(cfg) {
-    this.cloudCfg = {
-      provider: 'firebase',
-      url: sanitizeFirebaseUrl(cfg?.url),
-      roomId: sanitizeRoomId(cfg?.roomId)
-    };
-    localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify(this.cloudCfg));
+    return this.saveCloudProfile(cfg);
   }
 
   disconnectCloud() {
     this.stopCloudSync();
-    this.cloudCfg = { provider: 'firebase', url: '', roomId: '' };
-    localStorage.removeItem(CLOUD_CFG_KEY);
+    this.cloudStore.activeId = '';
+    this.cloudCfg = { id: '', name: '', provider: 'supabase', url: '', anonKey: '', roomId: '' };
+    this.saveCloudProfilesStore();
     this.lastSyncAt = null;
   }
 
   isCloudEnabled() {
-    return Boolean(this.cloudCfg.url && this.cloudCfg.roomId);
+    if (!this.cloudCfg?.url || !this.cloudCfg?.roomId) return false;
+    if (this.cloudCfg.provider === 'supabase') return Boolean(this.cloudCfg.anonKey);
+    return true;
   }
 
   getFirebaseEndpoint() {
@@ -227,22 +308,14 @@ export class CollabEngine {
     if (!record || typeof record !== 'object') return null;
     try {
       let rawPayload = null;
-      if (typeof record.payloadJson === 'string') {
-        rawPayload = JSON.parse(record.payloadJson);
-      } else if (record.payload && typeof record.payload === 'object') {
-        rawPayload = record.payload;
-      } else if (record.version === 2 && Array.isArray(record.trips)) {
-        rawPayload = record;
-      }
+      if (typeof record.payloadJson === 'string') rawPayload = JSON.parse(record.payloadJson);
+      else if (record.payload && typeof record.payload === 'object') rawPayload = record.payload;
+      else if (record.version === 2 && Array.isArray(record.trips)) rawPayload = record;
       if (!rawPayload) return null;
       const state = normalizeWorkspaceState(rawPayload);
       const updatedAt = Number(record.updatedAt || state.updatedAt || 0);
       state.updatedAt = updatedAt;
-      return {
-        state,
-        updatedAt,
-        updatedBy: record.updatedBy || ''
-      };
+      return { state, updatedAt, updatedBy: record.updatedBy || '' };
     } catch (e) {
       console.warn('Failed to parse Firebase record:', e);
       return null;
@@ -256,12 +329,35 @@ export class CollabEngine {
     state.updatedAt = updatedAt;
     this.lastPushedUpdatedAt = updatedAt;
 
+    if (this.cloudCfg.provider === 'supabase') {
+      const { url, anonKey, roomId } = this.cloudCfg;
+      try {
+        const res = await fetch(`${url}/rest/v1/trip_rooms`, {
+          method: 'POST',
+          headers: {
+            apikey: anonKey,
+            Authorization: `Bearer ${anonKey}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates'
+          },
+          body: JSON.stringify({ room_id: roomId, payload: state, updated_at: updatedAt })
+        });
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          return { ok: false, status: res.status, error: text || `HTTP ${res.status}` };
+        }
+        this.lastSyncAt = Date.now();
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err?.message || '網路連線失敗' };
+      }
+    }
+
     const body = {
       updatedAt,
       updatedBy: activeTrip?.currentUser || '',
       payloadJson: JSON.stringify(state)
     };
-
     try {
       const res = await fetch(this.getFirebaseEndpoint(), {
         method: 'PUT',
@@ -281,6 +377,34 @@ export class CollabEngine {
 
   async pullFromCloud(currentUpdatedAt = 0, { force = false } = {}) {
     if (!this.isCloudEnabled()) return { ok: false, exists: false, data: null };
+
+    if (this.cloudCfg.provider === 'supabase') {
+      const { url, anonKey, roomId } = this.cloudCfg;
+      try {
+        const res = await fetch(
+          `${url}/rest/v1/trip_rooms?room_id=eq.${encodeURIComponent(roomId)}&select=payload,updated_at`,
+          { headers: { apikey: anonKey, Authorization: `Bearer ${anonKey}` }, cache: 'no-store' }
+        );
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          return { ok: false, status: res.status, error: text || `HTTP ${res.status}`, exists: false, data: null };
+        }
+        const rows = await res.json();
+        this.lastSyncAt = Date.now();
+        if (!rows?.[0]?.payload) return { ok: true, exists: false, data: null };
+        const state = normalizeWorkspaceState(rows[0].payload);
+        const updatedAt = Number(rows[0].updated_at || state.updatedAt || 0);
+        state.updatedAt = updatedAt;
+        const activeTrip = (state.trips || []).find((t) => t.id === state.activeTripId) || state.trips?.[0];
+        if (force || updatedAt > (currentUpdatedAt || 0)) {
+          return { ok: true, exists: true, data: { state, updatedAt, updatedBy: activeTrip?.currentUser || '' } };
+        }
+        return { ok: true, exists: true, data: null, upToDate: true };
+      } catch (err) {
+        return { ok: false, error: err?.message || '網路連線失敗', exists: false, data: null };
+      }
+    }
+
     try {
       const res = await fetch(this.getFirebaseEndpoint(), { cache: 'no-store' });
       if (!res.ok) {
@@ -292,7 +416,6 @@ export class CollabEngine {
       if (!raw) return { ok: true, exists: false, data: null };
       const parsed = this.parseFirebaseRecord(raw);
       if (!parsed) return { ok: true, exists: false, data: null };
-
       if (force || parsed.updatedAt > (currentUpdatedAt || 0)) {
         return { ok: true, exists: true, data: parsed };
       }
@@ -313,8 +436,8 @@ export class CollabEngine {
     const notice = silent
       ? ''
       : parsed.updatedBy
-        ? `已即時同步「${parsed.updatedBy}」的最新更新`
-        : '已即時同步旅伴的最新行程';
+        ? `已同步「${parsed.updatedBy}」的最新更新`
+        : '已同步旅伴的最新行程';
     this.onExternalUpdate(parsed.state, notice);
     return true;
   }
@@ -325,17 +448,15 @@ export class CollabEngine {
       this.eventSource = null;
     }
     this.sseConnected = false;
-    if (!this.isCloudEnabled() || typeof EventSource === 'undefined') return;
+    if (!this.isCloudEnabled() || this.cloudCfg.provider !== 'firebase' || typeof EventSource === 'undefined') return;
 
     try {
       const es = new EventSource(this.getFirebaseEndpoint());
       this.eventSource = es;
-
       es.onopen = () => {
         this.sseConnected = true;
         this.lastSyncAt = Date.now();
       };
-
       es.addEventListener('put', (ev) => {
         this.sseConnected = true;
         try {
@@ -346,12 +467,10 @@ export class CollabEngine {
           }
         } catch (_) {}
       });
-
       es.addEventListener('patch', () => {
         this.sseConnected = true;
         this.syncOnce({ silent: false });
       });
-
       es.onerror = () => {
         this.sseConnected = false;
       };
@@ -382,23 +501,27 @@ export class CollabEngine {
     this.stopCloudSync();
     if (!this.isCloudEnabled()) return;
 
-    this.connectEventSource();
+    if (this.cloudCfg.provider === 'firebase') {
+      this.connectEventSource();
+      this.pollTimer = setInterval(() => {
+        if (!this.isCloudEnabled()) return;
+        if (!this.sseConnected || !this.eventSource || this.eventSource.readyState !== 1) {
+          this.syncOnce({ silent: false }).catch(() => {});
+        }
+      }, 15000);
+    } else {
+      // Supabase polling
+      this.pollTimer = setInterval(() => {
+        if (this.isCloudEnabled()) this.syncOnce({ silent: false }).catch(() => {});
+      }, 6000);
+    }
 
-    // Gentle fallback poll only when SSE isn't actively open (e.g., strict proxy or background recovery)
-    this.pollTimer = setInterval(() => {
-      if (!this.isCloudEnabled()) return;
-      if (!this.sseConnected || !this.eventSource || this.eventSource.readyState !== 1) {
-        this.syncOnce({ silent: false }).catch(() => {});
-      }
-    }, 15000);
-
-    // Re-sync & reconnect immediately when iPhone/Android PWA wakes from background
     if (!this.lifecycleBound && typeof document !== 'undefined') {
       this.lifecycleBound = true;
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && this.isCloudEnabled()) {
           this.syncOnce({ silent: false }).catch(() => {});
-          if (!this.eventSource || this.eventSource.readyState === 2) {
+          if (this.cloudCfg.provider === 'firebase' && (!this.eventSource || this.eventSource.readyState === 2)) {
             this.connectEventSource();
           }
         }
@@ -406,7 +529,7 @@ export class CollabEngine {
       window.addEventListener('online', () => {
         if (this.isCloudEnabled()) {
           this.syncOnce({ silent: false }).catch(() => {});
-          this.connectEventSource();
+          if (this.cloudCfg.provider === 'firebase') this.connectEventSource();
         }
       });
     }

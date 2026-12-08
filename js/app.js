@@ -15,9 +15,19 @@ import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v24';
+const APP_VERSION = 'v25';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v25',
+    date: '2026-12-08',
+    title: '多組雲端切換、行程改期與 CSV 匯入',
+    items: [
+      '「共同編輯」支援儲存並一鍵切換多組雲端設定（支援 Supabase 與 Firebase），可自訂好記名稱給不同旅伴群組。',
+      '行程卡片「管理」新增「調整日期（移至其他天）」，可把景點、交通或航班直接搬移到別天（支援 5 秒復原）。',
+      '「旅程」分頁新增「下載行程 CSV 範本」與「匯入行程 CSV」，支援大量批次匯入景點、新幹線交通與航班。'
+    ]
+  },
   {
     version: 'v24',
     date: '2026-12-07',
@@ -626,10 +636,17 @@ function renderTrips() {
     ` : ''}
 
     <!-- Export & App Update Strip -->
-    <section class="ios-card p-4 space-y-3">
+    <section class="ios-card p-4 space-y-2.5">
       <div class="grid grid-cols-2 gap-2">
         <button type="button" data-action="copy-text-itinerary" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('copy', 15)}<span>複製文字行程</span></button>
         <button type="button" data-action="export-expenses-csv" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('download', 15)}<span>匯出記帳 CSV</span></button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" data-action="download-itinerary-csv-template" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('download', 15)}<span>下載行程範本</span></button>
+        <label class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold cursor-pointer">
+          ${icon('plus', 15)}<span>匯入行程 CSV</span>
+          <input id="importItineraryCsvInput" type="file" accept=".csv,text/csv" class="hidden" />
+        </label>
       </div>
       <div class="flex items-center justify-between pt-2.5 border-t border-[var(--t-sep)]">
         <span class="text-xs font-semibold text-[var(--t-muted)]">版本 ${APP_VERSION} · 自動同步 GitHub</span>
@@ -1493,6 +1510,17 @@ function openManageSpotModal(type, id, idx) {
       <button id="mgDelete" type="button" class="rounded-[20px] py-2.5 flex flex-col items-center gap-1 text-xs font-bold bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 16)}<span>刪除</span></button>
     </div>
 
+    <!-- Move to Another Day -->
+    <section class="ios-card p-3.5 space-y-2">
+      <div class="text-xs font-extrabold text-[var(--t-ink)]">調整日期（移至其他天）</div>
+      <div class="flex gap-2">
+        <select id="mgTargetDaySelect" class="flex-1 px-3 py-2 ios-input text-xs font-bold">
+          ${trip.days.map((d, dIdx) => `<option value="${dIdx}" ${dIdx === ui.selectedDayIdx ? 'selected' : ''}>Day ${d.dayNumber}｜${d.date}(${d.weekday})</option>`).join('')}
+        </select>
+        <button id="mgMoveToDayBtn" type="button" class="px-4 py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold shrink-0">移動</button>
+      </div>
+    </section>
+
     <!-- Photos Management -->
     <section class="ios-card p-3.5 space-y-2.5">
       <div class="flex items-center justify-between">
@@ -1536,6 +1564,29 @@ function openManageSpotModal(type, id, idx) {
     [day.items[idx], day.items[idx + 1]] = [day.items[idx + 1], day.items[idx]];
     persist();
     openManageSpotModal(type, id, idx + 1);
+  };
+  document.getElementById('mgMoveToDayBtn').onclick = () => {
+    const targetIdx = Number(document.getElementById('mgTargetDaySelect')?.value);
+    if (isNaN(targetIdx) || !trip.days[targetIdx]) return;
+    if (targetIdx === ui.selectedDayIdx) { showToast('目前已在這一天'); return; }
+    const origIdx = ui.selectedDayIdx;
+    const moved = day.items[idx];
+    if (!moved) return;
+    day.items.splice(idx, 1);
+    trip.days[targetIdx].items.push(moved);
+    ui.selectedDayIdx = targetIdx;
+    modal.classList.add('hidden');
+    persist();
+    ensureWeatherForSelectedDay();
+    const targetDay = trip.days[targetIdx];
+    showToast(`已移至 Day ${targetDay.dayNumber} (${targetDay.date})`, () => {
+      trip.days[targetIdx].items = trip.days[targetIdx].items.filter((i) => i.id !== moved.id);
+      trip.days[origIdx].items.splice(Math.min(idx, trip.days[origIdx].items.length), 0, moved);
+      ui.selectedDayIdx = origIdx;
+      persist();
+      ensureWeatherForSelectedDay();
+      showToast(`已復原回 Day ${trip.days[origIdx].dayNumber}`);
+    });
   };
   document.getElementById('mgDelete').onclick = () => {
     const removed = day.items[idx];
@@ -1748,18 +1799,53 @@ function openCollabModal() {
 
     <form id="cloudSyncForm" class="ios-card p-4 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-sm font-extrabold text-[var(--t-ink)]">3. Firebase 即時雲端同步</span>
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">3. 雲端同步設定（可切換群組）</span>
         <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
           collab.isCloudEnabled() ? 'bg-[var(--t-tint-bg)] text-[var(--t-tint-text)]' : 'bg-[var(--t-bg)] text-[var(--t-muted)]'
-        }">${collab.isCloudEnabled() ? (collab.sseConnected ? '即時連線中' : '已設定') : '選配'}</span>
+        }">${collab.isCloudEnabled() ? (collab.cloudCfg.provider === 'supabase' ? 'Supabase 已連線' : (collab.sseConnected ? 'Firebase 即時中' : 'Firebase 已設定')) : '選配'}</span>
       </div>
+
+      ${(() => {
+        const profiles = collab.getCloudProfiles();
+        if (profiles.length === 0) return '';
+        return `
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold text-[var(--t-muted)]">已儲存設定檔（點選切換）</span>
+              <button id="newCloudProfileBtn" type="button" class="font-extrabold text-[var(--t-primary)]">＋ 新增設定</button>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${profiles.map((p) => {
+                const isActive = p.id === collab.cloudCfg?.id;
+                return `
+                  <div class="inline-flex items-center rounded-full overflow-hidden ${isActive ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-bg)] text-[var(--t-ink)]'}">
+                    <button type="button" data-action="switch-cloud-profile" data-id="${esc(p.id)}" class="text-xs font-extrabold pl-3 pr-1.5 py-1.5">
+                      ${esc(p.name)} · ${p.provider === 'supabase' ? 'SB' : 'FB'}${isActive ? ' ✓' : ''}
+                    </button>
+                    <button type="button" data-action="delete-cloud-profile" data-id="${esc(p.id)}" class="pr-2.5 pl-1 py-1.5 text-[11px] font-extrabold opacity-75 hover:opacity-100" title="刪除設定">✕</button>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>`;
+      })()}
+
       <p class="text-xs text-[var(--t-muted)] leading-relaxed">
-        免費且永不休眠；設定一次後點下方「邀請連結」傳到 LINE，家人點開即自動連線，免輸入網址。
-        ${collab.isCloudEnabled() ? `<br/>最後同步：${collab.lastSyncAt ? new Date(collab.lastSyncAt).toLocaleTimeString('zh-TW', { hour12: false }) : '等待連線'}（多人同時編輯以最後儲存者為準，修改前可先點「下載雲端」）。` : ''}
+        支援 Supabase 與 Firebase；可幫不同旅伴設定好記名稱並隨時切換。
+        ${collab.isCloudEnabled() ? `<br/>最後同步：${collab.lastSyncAt ? new Date(collab.lastSyncAt).toLocaleTimeString('zh-TW', { hour12: false }) : '等待連線'}（修改前可先點「下載雲端」）。` : ''}
       </p>
-      <input name="url" type="url" value="${esc(cfg.url)}" placeholder="Firebase 資料庫網址 (https://...firebasedatabase.app)" class="w-full px-3 py-2 ios-input text-sm" />
-      <input name="roomId" type="text" value="${esc(cfg.roomId)}" placeholder="專屬家庭房號（例：wang-jp-2026-8821）" class="w-full px-3 py-2 ios-input text-sm font-mono" />
-      <button type="submit" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">${collab.isCloudEnabled() ? '更新並重新連線' : '連線並啟用即時同步'}</button>
+
+      <input type="hidden" name="profileId" value="${esc(cfg.id || '')}" />
+      <div class="grid grid-cols-3 gap-2">
+        <select id="cloudProviderSelect" name="provider" class="px-2.5 py-2 ios-input text-xs font-extrabold">
+          <option value="supabase" ${(cfg.provider || 'supabase') === 'supabase' ? 'selected' : ''}>Supabase</option>
+          <option value="firebase" ${cfg.provider === 'firebase' ? 'selected' : ''}>Firebase</option>
+        </select>
+        <input name="profileName" type="text" value="${esc(cfg.name || '')}" placeholder="好記名稱（例：家族日本團）" class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
+      </div>
+      <input name="url" type="url" value="${esc(cfg.url)}" placeholder="${cfg.provider === 'firebase' ? 'Firebase 資料庫網址 (https://...firebasedatabase.app)' : 'Supabase Project URL (https://...supabase.co)'}" class="w-full px-3 py-2 ios-input text-sm" />
+      <input id="cloudAnonKeyInput" name="anonKey" type="text" value="${esc(cfg.anonKey || '')}" placeholder="Supabase Anon Key" class="w-full px-3 py-2 ios-input text-sm font-mono ${cfg.provider === 'firebase' ? 'hidden' : ''}" />
+      <input name="roomId" type="text" value="${esc(cfg.roomId)}" placeholder="專屬房號（例：wang-jp-2026-8821）" class="w-full px-3 py-2 ios-input text-sm font-mono" />
+      <button type="submit" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">${collab.isCloudEnabled() ? '儲存並連線此設定' : '連線並啟用雲端同步'}</button>
       ${collab.isCloudEnabled() ? `
         <div class="pt-2 border-t border-[var(--t-sep)] space-y-2">
           <button id="copyCloudInviteBtn" type="button" class="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">
@@ -1768,7 +1854,7 @@ function openCollabModal() {
           <div class="grid grid-cols-3 gap-1.5">
             <button id="forcePullCloudBtn" type="button" class="py-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-bold">下載雲端</button>
             <button id="forcePushCloudBtn" type="button" class="py-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-bold">上傳本機</button>
-            <button id="disconnectCloudBtn" type="button" class="py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">中斷連線</button>
+            <button id="disconnectCloudBtn" type="button" class="py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">暫停同步</button>
           </div>
         </div>
       ` : ''}
@@ -1825,25 +1911,41 @@ function openCollabModal() {
     };
     reader.readAsText(file);
   };
-  document.getElementById('cloudSyncForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const submitBtn = e.target.querySelector('button[type="submit"]');
-    const urlVal = e.target.url.value.trim();
-    const roomVal = e.target.roomId.value.trim();
-    if (!urlVal || !roomVal) {
-      collab.disconnectCloud();
-      showToast('已切回本機模式');
-      openCollabModal();
-      return;
-    }
+  const cloudForm = document.getElementById('cloudSyncForm');
+  const providerSel = document.getElementById('cloudProviderSelect');
+  const anonKeyInput = document.getElementById('cloudAnonKeyInput');
+  if (providerSel && anonKeyInput && cloudForm) {
+    providerSel.onchange = () => {
+      const isSb = providerSel.value === 'supabase';
+      anonKeyInput.classList.toggle('hidden', !isSb);
+      cloudForm.url.placeholder = isSb
+        ? 'Supabase Project URL (https://...supabase.co)'
+        : 'Firebase 資料庫網址 (https://...firebasedatabase.app)';
+    };
+  }
+
+  const newCloudProfileBtn = document.getElementById('newCloudProfileBtn');
+  if (newCloudProfileBtn && cloudForm) {
+    newCloudProfileBtn.onclick = () => {
+      cloudForm.profileId.value = '';
+      cloudForm.profileName.value = '';
+      cloudForm.url.value = '';
+      cloudForm.anonKey.value = '';
+      cloudForm.roomId.value = '';
+      cloudForm.profileName.focus();
+      showToast('請輸入新的雲端設定與好記名稱');
+    };
+  }
+
+  async function connectAndSyncActiveCloud(submitBtn = null) {
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '連線檢查中...'; }
-
-    collab.saveCloudConfig({ url: urlVal, roomId: roomVal });
     const check = await collab.pullFromCloud(0, { force: true });
-
     if (!check.ok) {
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '重新嘗試連線'; }
-      showToast(check.status === 401 || check.status === 403 ? '權限被拒，請確認 Firebase Rules 設定' : '無法連線，請確認資料庫網址是否正確');
+      const errHint = collab.cloudCfg.provider === 'supabase'
+        ? '無法連線，請確認 Supabase URL、Anon Key 與 trip_rooms 資料表'
+        : '無法連線，請確認 Firebase 資料庫網址與 Rules 設定';
+      showToast(errHint);
       return;
     }
 
@@ -1853,7 +1955,7 @@ function openCollabModal() {
       const shouldUseCloud =
         localTs === 0 ||
         cloudTs >= localTs ||
-        confirm('這個雲端房號裡已經有行程資料！\n\n按「確定」→ 下載雲端行程（推薦，避免覆蓋家人資料）\n按「取消」→ 用本機行程覆蓋雲端');
+        confirm('這個雲端房號裡已經有行程資料！\n\n按「確定」→ 下載雲端行程（推薦，避免覆蓋旅伴資料）\n按「取消」→ 用本機行程覆蓋雲端');
 
       if (shouldUseCloud) {
         workspace = check.data.state;
@@ -1863,19 +1965,62 @@ function openCollabModal() {
         render();
         ensureWeatherForSelectedDay();
         openCollabModal();
-        showToast('已連線並載入雲端最新行程');
+        showToast(`已切換「${collab.cloudCfg.name}」並載入雲端行程`);
         return;
       }
     }
 
-    // Cloud room is empty or user explicitly chose to upload local state
     workspace.updatedAt = Date.now();
     const pushed = await collab.pushToCloud(workspace);
     collab.saveLocalOnly(workspace);
     collab.startCloudSync(() => workspace.updatedAt);
     render();
     openCollabModal();
-    showToast(pushed.ok ? '已連線並上傳本機行程到雲端' : '連線失敗，請檢查 Firebase 權限規則');
+    showToast(pushed.ok ? `已連線「${collab.cloudCfg.name}」並同步` : '連線失敗，請檢查雲端權限設定');
+  }
+
+  box.querySelectorAll('[data-action="switch-cloud-profile"]').forEach((btn) => {
+    btn.onclick = async () => {
+      const switched = collab.switchCloudProfile(btn.dataset.id);
+      if (!switched) return;
+      await connectAndSyncActiveCloud(null);
+    };
+  });
+
+  box.querySelectorAll('[data-action="delete-cloud-profile"]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!confirm('確定要刪除這組雲端設定嗎？')) return;
+      collab.deleteCloudProfile(btn.dataset.id);
+      render();
+      openCollabModal();
+      showToast('已刪除雲端設定');
+    };
+  });
+
+  cloudForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    const provider = e.target.provider.value;
+    const urlVal = e.target.url.value.trim();
+    const anonKeyVal = e.target.anonKey.value.trim();
+    const roomVal = e.target.roomId.value.trim();
+    const nameVal = e.target.profileName.value.trim();
+    const idVal = e.target.profileId.value.trim();
+
+    if (!urlVal || !roomVal || (provider === 'supabase' && !anonKeyVal)) {
+      showToast(provider === 'supabase' ? '請填寫 Supabase URL、Anon Key 與房號' : '請填寫資料庫網址與房號');
+      return;
+    }
+
+    collab.saveCloudProfile({
+      id: idVal || undefined,
+      name: nameVal || (provider === 'supabase' ? 'Supabase 雲端' : 'Firebase 雲端'),
+      provider,
+      url: urlVal,
+      anonKey: anonKeyVal,
+      roomId: roomVal
+    });
+    await connectAndSyncActiveCloud(submitBtn);
   };
 
   const copyCloudInviteBtn = document.getElementById('copyCloudInviteBtn');
@@ -2335,6 +2480,182 @@ function exportExpensesCsv() {
   const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `TabiNote-記帳-${trip.startDate || 'trip'}.csv`; a.click();
   showToast('已下載 Excel 記帳報表 (.csv)');
+}
+
+function downloadItineraryCsvTemplate() {
+  const trip = getActiveTrip();
+  const d1 = trip.days?.[0]?.date || '12/15';
+  const d2 = trip.days?.[1]?.date || d1;
+  const rows = [
+    ['日期', '時間', '類型', '名稱或車次班機', '交通方式或車程', '出發站或機場', '出發月台或航廈', '抵達站或機場', '抵達月台或航廈', '抵達時間', '座位或訂位代號', 'Google地圖連結', '備註'],
+    [d1, '08:50', '航班', 'BR198 長榮航空', '直飛', 'TPE 桃園', '第 2 航廈', 'KIX 關西', '第 1 航廈', '12:30', 'ABC123', '', '起飛前 2.5 小時報到'],
+    [d1, '14:00', '景點', '清水寺', '京都市巴士 206 號', '', '', '', '', '', '', '', '建議穿好走的鞋'],
+    [d2, '09:30', '新幹線', '東海道新幹線 のぞみ 12號', '約 2 小時 15 分', '東京站', '14號月台', '京都站', '中央口', '11:45', '7號車 12A', '', '提前買車站便當']
+  ];
+  const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = '\uFEFF' + rows.map((r) => r.map(csvEsc).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'TabiNote-行程匯入範本.csv';
+  a.click();
+  showToast('已下載行程 CSV 範本');
+}
+
+function parseCsvRows(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"' && clean[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') inQuotes = false;
+      else cell += ch;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell.trim()); cell = '';
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      if (row.some((c) => c !== '')) rows.push(row);
+      row = []; cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell.trim());
+  if (row.some((c) => c !== '')) rows.push(row);
+  return rows;
+}
+
+function matchDayIndexForCsvDate(trip, rawDate) {
+  const val = String(rawDate || '').trim();
+  if (!val) return -1;
+  const isoHit = trip.days.findIndex((d) => d.isoDate === val);
+  if (isoHit >= 0) return isoHit;
+
+  const mdMatch = val.match(/^(\d{1,2})[/-](\d{1,2})$/);
+  if (mdMatch) {
+    const norm = `${Number(mdMatch[1])}/${Number(mdMatch[2])}`;
+    const mdHit = trip.days.findIndex((d) => d.date === norm);
+    if (mdHit >= 0) return mdHit;
+  }
+
+  const dayNumMatch = val.match(/^(?:day\s*)?(\d{1,2})$/i);
+  if (dayNumMatch) {
+    const n = Number(dayNumMatch[1]);
+    const numHit = trip.days.findIndex((d) => d.dayNumber === n);
+    if (numHit >= 0) return numHit;
+  }
+  return -1;
+}
+
+function importItineraryCsvText(csvText) {
+  const trip = getActiveTrip();
+  const rows = parseCsvRows(csvText);
+  if (rows.length < 2) { showToast('CSV 檔案沒有可匯入的資料'); return; }
+
+  const header = rows[0];
+  const looksLikeHeader = header.some((h) => /日期|時間|類型|名稱|date|title/i.test(h));
+  const dataRows = looksLikeHeader ? rows.slice(1) : rows;
+  const backupDays = JSON.parse(JSON.stringify(trip.days));
+
+  let importedCount = 0;
+  let skippedCount = 0;
+
+  dataRows.forEach((cols, rIdx) => {
+    const [rawDate, rawTime, rawType, rawTitle, rawTransport, depPlace, depSub, arrPlace, arrSub, arrTime, seatOrRef, rawMapsUrl, rawNote] = cols;
+    if (!rawTitle && !depPlace) return;
+    const dayIdx = matchDayIndexForCsvDate(trip, rawDate);
+    if (dayIdx < 0) { skippedCount++; return; }
+
+    const kind = (rawType || '景點').trim();
+    const time = (rawTime || '09:00').trim();
+    const title = (rawTitle || `${depPlace} → ${arrPlace}`).trim();
+    const uid = `${Date.now()}-${rIdx}`;
+
+    if (/航班|飛機|flight/i.test(kind)) {
+      const parts = title.split(/\s+/);
+      const flightNo = (parts[0] || title).toUpperCase();
+      const airline = parts.slice(1).join(' ');
+      trip.days[dayIdx].items.push({
+        id: `it-fl-${uid}`,
+        time,
+        title,
+        category: '航班',
+        transport: (rawTransport || `${depPlace || ''} → ${arrPlace || ''}`).trim(),
+        note: (rawNote || '').trim(),
+        mapsUrl: '',
+        photos: [],
+        flight: {
+          flightNo,
+          airline,
+          depAirport: (depPlace || '').trim(),
+          depTerminal: (depSub || '').trim(),
+          depTime: time,
+          arrAirport: (arrPlace || '').trim(),
+          arrTerminal: (arrSub || '').trim(),
+          arrTime: (arrTime || '').trim(),
+          bookingRef: (seatOrRef || '').trim().toUpperCase()
+        },
+        addedBy: trip.currentUser
+      });
+    } else if (/交通列車|新幹線|特急|地鐵|巴士|渡輪|包車|transit/i.test(kind) || (depPlace && arrPlace)) {
+      trip.days[dayIdx].items.push({
+        id: `it-tr-${uid}`,
+        time,
+        title,
+        category: '交通',
+        transport: (rawTransport || `${depPlace || ''} → ${arrPlace || ''}`).trim(),
+        note: (rawNote || '').trim(),
+        mapsUrl: '',
+        photos: [],
+        transit: {
+          transitType: kind === '交通列車' ? '新幹線' : kind,
+          lineName: title,
+          depStation: (depPlace || '').trim(),
+          depPlatform: (depSub || '').trim(),
+          depTime: time,
+          arrStation: (arrPlace || '').trim(),
+          arrPlatform: (arrSub || '').trim(),
+          arrTime: (arrTime || '').trim(),
+          seatInfo: (seatOrRef || '').trim()
+        },
+        addedBy: trip.currentUser
+      });
+    } else {
+      trip.days[dayIdx].items.push({
+        id: `it-csv-${uid}`,
+        time,
+        title,
+        category: kind || '景點',
+        transport: (rawTransport || '').trim(),
+        note: (rawNote || '').trim(),
+        mapsUrl: (rawMapsUrl || '').trim(),
+        photos: [],
+        addedBy: trip.currentUser
+      });
+    }
+    importedCount++;
+  });
+
+  if (importedCount === 0) {
+    showToast(skippedCount > 0 ? `日期格式無法對應目前旅程（略過 ${skippedCount} 筆）` : '沒有找到有效行程資料');
+    return;
+  }
+
+  ui.activeTab = 'itinerary';
+  persist();
+  const msg = skippedCount > 0 ? `已匯入 ${importedCount} 筆行程（略過 ${skippedCount} 筆日期不符）` : `已匯入 ${importedCount} 筆行程`;
+  showToast(msg, () => {
+    trip.days = backupDays;
+    persist();
+    showToast('已復原 CSV 匯入');
+  });
 }
 
 function openEditItemModal(type, id) {
@@ -2798,6 +3119,18 @@ function bindDynamicEvents() {
   main.querySelectorAll('[data-action="edit-item"]').forEach((btn) => { btn.onclick = () => openEditItemModal(btn.dataset.type, btn.dataset.id); });
   main.querySelectorAll('[data-action="copy-text-itinerary"]').forEach((btn) => { btn.onclick = copyPlainTextItinerary; });
   main.querySelectorAll('[data-action="export-expenses-csv"]').forEach((btn) => { btn.onclick = exportExpensesCsv; });
+  main.querySelectorAll('[data-action="download-itinerary-csv-template"]').forEach((btn) => { btn.onclick = downloadItineraryCsvTemplate; });
+  const importCsvInput = document.getElementById('importItineraryCsvInput');
+  if (importCsvInput) {
+    importCsvInput.onchange = (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => importItineraryCsvText(reader.result);
+      reader.readAsText(file, 'utf-8');
+      e.target.value = '';
+    };
+  }
 
   // Shopping handlers
   main.querySelectorAll('[data-action="shop-scope"]').forEach((btn) => { btn.onclick = () => { ui.shopScope = btn.dataset.scope; privateShopCache = null; ui.showAddShopping = false; localStorage.setItem('tabinote_shop_scope_v1', ui.shopScope); render(); }; });

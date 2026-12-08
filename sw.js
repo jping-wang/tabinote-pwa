@@ -1,5 +1,5 @@
 // TabiNote Service Worker — Network-First Auto-Update (for iOS Home Screen PWA) + Offline Fallback
-const CACHE_NAME = 'tabinote-pwa-v24';
+const CACHE_NAME = 'tabinote-pwa-v25';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -13,7 +13,8 @@ const STATIC_ASSETS = [
   './js/app.js',
   './js/data.js',
   './js/api.js',
-  './js/collab.js'
+  './js/collab.js',
+  './templates/itinerary-import-template.csv'
 ];
 
 self.addEventListener('install', (event) => {
