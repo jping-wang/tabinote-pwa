@@ -9,15 +9,25 @@ import {
   createNewTrip,
   createInitialWorkspaceState
 } from './data.js';
-import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd, fetchNearbyPlaces } from './api.js';
+import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd, fetchNearbyPlaces, fetchGoogleNearbyPlaces } from './api.js';
 import { CollabEngine, calculateSplitSettlements } from './collab.js';
 import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v27';
+const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
+const APP_VERSION = 'v28';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v28',
+    date: '2026-12-08',
+    title: '附近分頁支援 Google Places API (New)',
+    items: [
+      '「附近」分頁新增 Google Maps API 金鑰設定，啟用後可直接顯示 Google 真實店家、星等評分、營業中狀態與短地址。',
+      '同步升級免費備案 OpenStreetMap Overpass 查詢（支援建築區塊 nwr 查詢）。'
+    ]
+  },
   {
     version: 'v27',
     date: '2026-12-08',
@@ -144,6 +154,9 @@ const ui = {
   nearbyLoading: false,
   nearbyGps: null, // { lat, lng }
   nearbyUseGps: false,
+  showGoogleKeyForm: false,
+  googlePlacesKey: localStorage.getItem(GOOGLE_PLACES_KEY) || '',
+  nearbyError: '',
   deferredInstallPrompt: null,
   isXLargeFont: localStorage.getItem(FONT_PREF_KEY) === '1',
   themeOverride: localStorage.getItem(THEME_MODE_KEY) || 'auto'
@@ -549,18 +562,33 @@ async function ensureNearbyPlaces(forceRefresh = false) {
 
   const targetLat = ui.nearbyUseGps && ui.nearbyGps ? ui.nearbyGps.lat : cityInfo.lat;
   const targetLng = ui.nearbyUseGps && ui.nearbyGps ? ui.nearbyGps.lng : cityInfo.lng;
-  const cacheKey = ui.nearbyUseGps && ui.nearbyGps
+  const useGoogle = Boolean(ui.googlePlacesKey);
+  const baseKey = ui.nearbyUseGps && ui.nearbyGps
     ? `gps_${ui.nearbyGps.lat.toFixed(2)}_${ui.nearbyGps.lng.toFixed(2)}`
     : `city_${profile.code}_${activeCityKey}`;
+  const cacheKey = useGoogle ? `gp_${baseKey}_${ui.nearbyFilter}` : baseKey;
 
   if (!forceRefresh && ui.nearbyPlacesByKey[cacheKey]) return;
 
   ui.nearbyLoading = true;
+  ui.nearbyError = '';
   if (ui.activeTab === 'nearby') render();
-  const items = await fetchNearbyPlaces(targetLat, targetLng);
-  ui.nearbyLoading = false;
-  if (Array.isArray(items)) {
-    ui.nearbyPlacesByKey[cacheKey] = items;
+
+  if (useGoogle) {
+    const res = await fetchGoogleNearbyPlaces(targetLat, targetLng, ui.googlePlacesKey, ui.nearbyFilter);
+    ui.nearbyLoading = false;
+    if (res.ok) {
+      ui.nearbyPlacesByKey[cacheKey] = res.items;
+    } else {
+      ui.nearbyError = res.error || 'Google Places 查詢失敗';
+      if (res.items?.length) ui.nearbyPlacesByKey[cacheKey] = res.items;
+    }
+  } else {
+    const items = await fetchNearbyPlaces(targetLat, targetLng);
+    ui.nearbyLoading = false;
+    if (Array.isArray(items)) {
+      ui.nearbyPlacesByKey[cacheKey] = items;
+    }
   }
   if (ui.activeTab === 'nearby') render();
 }
@@ -1335,13 +1363,19 @@ function renderNearby() {
   const cityInfo = getCityInfo(activeCityKey);
 
   const usingGps = Boolean(ui.nearbyUseGps && ui.nearbyGps);
-  const cacheKey = usingGps
+  const useGoogle = Boolean(ui.googlePlacesKey);
+  const baseKey = usingGps
     ? `gps_${ui.nearbyGps.lat.toFixed(2)}_${ui.nearbyGps.lng.toFixed(2)}`
     : `city_${profile.code}_${activeCityKey}`;
+  const cacheKey = useGoogle ? `gp_${baseKey}_${ui.nearbyFilter}` : baseKey;
   const liveList = ui.nearbyPlacesByKey[cacheKey];
-  const presetList = !usingGps && profile.nearbyPresets?.[activeCityKey] ? profile.nearbyPresets[activeCityKey] : [];
+  const presetList = !usingGps && !useGoogle && profile.nearbyPresets?.[activeCityKey] ? profile.nearbyPresets[activeCityKey] : [];
   const cityList = Array.isArray(liveList) && liveList.length > 0 ? liveList : presetList;
-  const filtered = cityList.filter((p) => (ui.nearbyFilter === '全部' || p.type === ui.nearbyFilter) && (!ui.nearbyOpenOnly || p.openNow));
+  const filtered = cityList.filter((p) => {
+    const catOk = useGoogle || ui.nearbyFilter === '全部' || p.type === ui.nearbyFilter;
+    const openOk = !ui.nearbyOpenOnly || p.openNow !== false;
+    return catOk && openOk;
+  });
 
   const quickMaps = (profile.nearbyQuickSearches || []).map((m) => ({
     label: m.label.replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim(),
@@ -1351,17 +1385,43 @@ function renderNearby() {
   }));
 
   return `
-    <!-- Location Source Bar: GPS vs Day Cities -->
-    <div class="flex gap-1.5 overflow-x-auto hide-scrollbar">
-      <button type="button" data-action="use-gps-nearby" class="shrink-0 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-        usingGps ? 'bg-[var(--t-primary)] text-white shadow-sm' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]'
-      }">${icon('navigation', 13)}<span>${usingGps ? '目前位置 ✓' : '目前位置 (GPS)'}</span></button>
-      ${dayCities.map((ck) => `
-        <button data-action="select-nearby-city" data-city="${esc(ck)}" class="shrink-0 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-          !usingGps && ck === activeCityKey ? 'bg-[var(--t-primary)] text-white shadow-sm' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
-        }">${icon('mapPin', 13)}<span>${esc(getCityInfo(ck).name)}</span></button>
-      `).join('')}
+    <!-- Location Source Bar: GPS vs Day Cities + Google API Setting -->
+    <div class="flex items-center justify-between gap-1.5">
+      <div class="flex gap-1.5 overflow-x-auto hide-scrollbar min-w-0">
+        <button type="button" data-action="use-gps-nearby" class="shrink-0 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+          usingGps ? 'bg-[var(--t-primary)] text-white shadow-sm' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]'
+        }">${icon('navigation', 13)}<span>${usingGps ? '目前位置 ✓' : '目前位置 (GPS)'}</span></button>
+        ${dayCities.map((ck) => `
+          <button data-action="select-nearby-city" data-city="${esc(ck)}" class="shrink-0 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+            !usingGps && ck === activeCityKey ? 'bg-[var(--t-primary)] text-white shadow-sm' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
+          }">${icon('mapPin', 13)}<span>${esc(getCityInfo(ck).name)}</span></button>
+        `).join('')}
+      </div>
+      <button type="button" data-action="toggle-google-key" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-extrabold bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]">
+        <span class="w-2 h-2 rounded-full ${useGoogle ? 'bg-emerald-500' : 'bg-stone-300'}"></span>
+        <span>Google</span>
+      </button>
     </div>
+
+    ${ui.showGoogleKeyForm ? `
+      <form id="googlePlacesKeyForm" class="ios-card p-3.5 space-y-2 border border-[var(--t-primary)]">
+        <div class="text-xs font-extrabold text-[var(--t-ink)]">Google Places API (New) 金鑰設定</div>
+        <p class="text-[11px] text-[var(--t-muted)] leading-relaxed">
+          填入後可即時顯示 Google 地圖星等評分與營業狀態；建議在 Google Cloud 後台限制僅允許本網域與 Places API (New)。
+        </p>
+        <div class="flex gap-2">
+          <input name="apiKey" type="text" value="${esc(ui.googlePlacesKey)}" placeholder="貼上 Google Maps API Key (AIza...)" class="flex-1 px-3 py-2 ios-input text-xs font-mono" />
+          <button type="submit" class="px-3.5 py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold shrink-0">儲存</button>
+          ${ui.googlePlacesKey ? `<button id="clearGoogleKeyBtn" type="button" class="px-2.5 py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold shrink-0">清除</button>` : ''}
+        </div>
+      </form>
+    ` : ''}
+
+    ${ui.nearbyError ? `
+      <div class="px-3.5 py-2.5 rounded-2xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">
+        Google Places 錯誤：${esc(ui.nearbyError)}
+      </div>
+    ` : ''}
 
     <section class="ios-card p-3.5 space-y-2.5">
       <div class="text-sm font-extrabold text-[var(--t-ink)]">
@@ -1384,9 +1444,16 @@ function renderNearby() {
           }">${cat}</button>
         `).join('')}
       </div>
-      <button type="button" data-action="refresh-nearby" class="shrink-0 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-muted)]">
-        ${icon('refresh', 12)}<span>重整</span>
-      </button>
+      <div class="flex items-center gap-2 shrink-0">
+        ${useGoogle ? `
+          <label class="flex items-center gap-1 text-xs font-bold text-[var(--t-ink)] cursor-pointer">
+            <input id="openOnlyCheckbox" type="checkbox" ${ui.nearbyOpenOnly ? 'checked' : ''} class="w-4 h-4 accent-[var(--t-primary)]" />營業中
+          </label>
+        ` : ''}
+        <button type="button" data-action="refresh-nearby" class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-muted)]">
+          ${icon('refresh', 12)}<span>重整</span>
+        </button>
+      </div>
     </div>
 
     ${ui.nearbyLoading ? `
@@ -1401,17 +1468,22 @@ function renderNearby() {
       <div class="space-y-2.5">
         ${filtered.map((p) => {
           const dest = p.lat && p.lng ? `${p.lat},${p.lng}` : `${p.name} ${cityInfo.name} ${profile.mapQuery}`.trim();
-          const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=walking`;
+          const navUrl = p.mapsUrl || `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=walking`;
           return `
             <div class="ios-card p-3.5 space-y-2.5">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
                   <div class="text-base font-extrabold text-[var(--t-ink)]">${esc(p.name)}</div>
                   <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">
-                    ${esc(p.type)} · 步行約 ${p.walkMin} 分${p.price && p.price !== p.type ? ` · ${esc(p.price)}` : ''}
+                    ${p.rating ? `${esc(p.rating)} · ` : ''}步行約 ${p.walkMin} 分${p.distM ? ` (${p.distM}m)` : ''}${p.price && p.price !== p.type ? ` · ${esc(p.price)}` : ''}
                   </div>
                 </div>
-                <span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${p.distM ? `${p.distM}m` : '推薦'}</span>
+                ${p.openNow === true
+                  ? `<span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">營業中</span>`
+                  : p.openNow === false
+                    ? `<span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-danger-bg)] text-[var(--t-danger)]">已打烊</span>`
+                    : `<span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${esc(p.type)}</span>`
+                }
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <a href="${navUrl}" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1 py-2.5 rounded-xl kyoto-btn-primary text-xs font-extrabold">${icon('navigation', 14)}<span>馬上導航</span></a>
@@ -3374,7 +3446,38 @@ function bindDynamicEvents() {
   main.querySelectorAll('[data-action="select-nearby-city"]').forEach((btn) => {
     btn.onclick = () => { ui.nearbyUseGps = false; ui.selectedNearbyCityKey = btn.dataset.city; render(); ensureNearbyPlaces(); };
   });
-  main.querySelectorAll('[data-action="nearby-filter"]').forEach((btn) => { btn.onclick = () => { ui.nearbyFilter = btn.dataset.cat; render(); }; });
+  main.querySelectorAll('[data-action="toggle-google-key"]').forEach((btn) => {
+    btn.onclick = () => { ui.showGoogleKeyForm = !ui.showGoogleKeyForm; render(); };
+  });
+  const googleKeyForm = document.getElementById('googlePlacesKeyForm');
+  if (googleKeyForm) {
+    googleKeyForm.onsubmit = (e) => {
+      e.preventDefault();
+      const val = e.target.apiKey.value.trim();
+      ui.googlePlacesKey = val;
+      if (val) localStorage.setItem(GOOGLE_PLACES_KEY, val);
+      else localStorage.removeItem(GOOGLE_PLACES_KEY);
+      ui.showGoogleKeyForm = false;
+      render();
+      ensureNearbyPlaces(true);
+      showToast(val ? '已儲存 Google Places API 金鑰' : '已切換回免費模式');
+    };
+  }
+  const clearGoogleKeyBtn = document.getElementById('clearGoogleKeyBtn');
+  if (clearGoogleKeyBtn) {
+    clearGoogleKeyBtn.onclick = () => {
+      ui.googlePlacesKey = '';
+      localStorage.removeItem(GOOGLE_PLACES_KEY);
+      ui.showGoogleKeyForm = false;
+      ui.nearbyError = '';
+      render();
+      ensureNearbyPlaces(true);
+      showToast('已清除 Google API 金鑰');
+    };
+  }
+  const openOnlyChk = document.getElementById('openOnlyCheckbox');
+  if (openOnlyChk) openOnlyChk.onchange = () => { ui.nearbyOpenOnly = openOnlyChk.checked; render(); };
+  main.querySelectorAll('[data-action="nearby-filter"]').forEach((btn) => { btn.onclick = () => { ui.nearbyFilter = btn.dataset.cat; render(); if (ui.googlePlacesKey) ensureNearbyPlaces(); }; });
   main.querySelectorAll('[data-action="refresh-nearby"]').forEach((btn) => { btn.onclick = () => ensureNearbyPlaces(true); });
   main.querySelectorAll('[data-action="add-nearby-spot"]').forEach((btn) => {
     btn.onclick = () => {

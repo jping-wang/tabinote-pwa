@@ -232,6 +232,9 @@ function calcDistanceMeters(lat1, lng1, lat2, lng2) {
 
 function mapOsmTagsToNearbyItem(el, originLat, originLng) {
   const tags = el.tags || {};
+  const elLat = el.lat ?? el.center?.lat;
+  const elLng = el.lon ?? el.center?.lon;
+  if (elLat == null || elLng == null) return null;
   const name = tags['name:zh-Hant'] || tags['name:zh'] || tags.name || tags['name:en'] || '';
   if (!name) return null;
 
@@ -241,7 +244,7 @@ function mapOsmTagsToNearbyItem(el, originLat, originLng) {
   else if (tags.shop === 'chemist' || tags.shop === 'convenience' || tags.shop === 'supermarket' || tags.shop === 'mall') type = '藥妝';
   else if (tags.tourism) type = '景點';
 
-  const distM = calcDistanceMeters(originLat, originLng, el.lat, el.lon);
+  const distM = calcDistanceMeters(originLat, originLng, elLat, elLng);
   const walkMin = Math.max(1, Math.round(distM / 75));
   const subParts = [];
   if (tags.cuisine) subParts.push(tags.cuisine.split(';')[0]);
@@ -250,23 +253,23 @@ function mapOsmTagsToNearbyItem(el, originLat, originLng) {
   else if (tags.tourism) subParts.push('觀光景點');
 
   return {
-    id: `osm-${el.id}`,
+    id: `osm-${el.type || 'n'}-${el.id}`,
     name,
     type,
     walkMin,
     distM: Math.round(distM),
-    lat: el.lat,
-    lng: el.lon,
-    rating: tags['stars'] || 'OSM',
+    lat: elLat,
+    lng: elLng,
+    rating: '',
     price: subParts.join(' · ') || type,
-    openNow: true,
-    openingHours: tags.opening_hours || ''
+    openNow: null,
+    mapsUrl: ''
   };
 }
 
 export async function fetchNearbyPlaces(lat, lng) {
   if (lat == null || lng == null || isNaN(lat) || isNaN(lng)) return [];
-  const cacheId = `${Number(lat).toFixed(2)}_${Number(lng).toFixed(2)}`;
+  const cacheId = `${Number(lat).toFixed(2)}_${Number(lng).toFixed(2)}_v2`;
   let cache = {};
   try {
     cache = JSON.parse(localStorage.getItem(NEARBY_CACHE_KEY) || '{}');
@@ -277,10 +280,10 @@ export async function fetchNearbyPlaces(lat, lng) {
   }
 
   const query = `[out:json][timeout:10];(
-    node["amenity"~"^(restaurant|cafe|fast_food)$"](around:1200,${lat},${lng});
-    node["shop"~"^(chemist|convenience|supermarket|mall)$"](around:1200,${lat},${lng});
-    node["tourism"~"^(attraction|museum|viewpoint)$"](around:1200,${lat},${lng});
-  );out body 45;`;
+    nwr["amenity"~"^(restaurant|cafe|fast_food)$"](around:1200,${lat},${lng});
+    nwr["shop"~"^(chemist|convenience|supermarket|mall)$"](around:1200,${lat},${lng});
+    nwr["tourism"~"^(attraction|museum|viewpoint)$"](around:1200,${lat},${lng});
+  );out center 45;`;
 
   const endpoints = [
     'https://overpass-api.de/api/interpreter',
@@ -319,4 +322,108 @@ export async function fetchNearbyPlaces(lat, lng) {
   }
 
   return cached?.items || null;
+}
+
+const GPLACES_CACHE_KEY = 'tabinote_gplaces_cache_v1';
+
+function mapGooglePlaceToNearbyItem(place, originLat, originLng) {
+  const name = place.displayName?.text || '';
+  const pLat = place.location?.latitude;
+  const pLng = place.location?.longitude;
+  if (!name || pLat == null || pLng == null) return null;
+
+  const types = place.types || [];
+  let type = '景點';
+  if (types.some((t) => t === 'cafe' || t === 'coffee_shop' || t === 'bakery')) type = '咖啡';
+  else if (types.some((t) => t.includes('restaurant') || t === 'meal_takeaway')) type = '餐廳';
+  else if (types.some((t) => ['drugstore', 'pharmacy', 'convenience_store', 'supermarket', 'department_store', 'shopping_mall'].includes(t))) type = '藥妝';
+
+  const distM = calcDistanceMeters(originLat, originLng, pLat, pLng);
+  const walkMin = Math.max(1, Math.round(distM / 75));
+  const rating = place.rating
+    ? `${place.rating} ★${place.userRatingCount ? ` (${place.userRatingCount})` : ''}`
+    : '';
+  const openNow = typeof place.currentOpeningHours?.openNow === 'boolean'
+    ? place.currentOpeningHours.openNow
+    : null;
+
+  return {
+    id: `gp-${place.id || name}`,
+    name,
+    type,
+    walkMin,
+    distM: Math.round(distM),
+    lat: pLat,
+    lng: pLng,
+    rating,
+    price: [place.primaryTypeDisplayName?.text, place.shortFormattedAddress].filter(Boolean).join(' · ') || type,
+    openNow,
+    mapsUrl: place.googleMapsUri || ''
+  };
+}
+
+export async function fetchGoogleNearbyPlaces(lat, lng, apiKey, category = '全部') {
+  const key = String(apiKey || '').trim();
+  if (!key || lat == null || lng == null || isNaN(lat) || isNaN(lng)) {
+    return { ok: false, error: '缺少 API 金鑰或座標', items: [] };
+  }
+
+  const cacheId = `${Number(lat).toFixed(2)}_${Number(lng).toFixed(2)}_${category}`;
+  let cache = {};
+  try {
+    cache = JSON.parse(localStorage.getItem(GPLACES_CACHE_KEY) || '{}');
+  } catch (_) {}
+  const cached = cache[cacheId];
+  if (cached && Date.now() - cached.fetchedAt < 20 * 60 * 1000 && Array.isArray(cached.items)) {
+    return { ok: true, items: cached.items };
+  }
+
+  const includedTypesMap = {
+    '餐廳': ['restaurant'],
+    '咖啡': ['cafe', 'coffee_shop'],
+    '藥妝': ['drugstore', 'pharmacy', 'convenience_store', 'department_store'],
+    '景點': ['tourist_attraction', 'museum', 'park'],
+    '全部': ['restaurant', 'cafe', 'drugstore', 'convenience_store', 'tourist_attraction']
+  };
+
+  try {
+    const res = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Goog-Api-Key': key,
+        'X-Goog-FieldMask': 'places.id,places.displayName,places.shortFormattedAddress,places.location,places.rating,places.userRatingCount,places.currentOpeningHours.openNow,places.primaryTypeDisplayName,places.types,places.googleMapsUri'
+      },
+      body: JSON.stringify({
+        includedTypes: includedTypesMap[category] || includedTypesMap['全部'],
+        maxResultCount: 20,
+        languageCode: 'zh-TW',
+        rankPreference: 'DISTANCE',
+        locationRestriction: {
+          circle: {
+            center: { latitude: Number(lat), longitude: Number(lng) },
+            radius: 1200.0
+          }
+        }
+      })
+    });
+
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      const msg = errJson?.error?.message || `HTTP ${res.status}`;
+      return { ok: false, error: msg, items: cached?.items || [] };
+    }
+
+    const json = await res.json();
+    const items = (json.places || [])
+      .map((p) => mapGooglePlaceToNearbyItem(p, lat, lng))
+      .filter(Boolean)
+      .sort((a, b) => a.distM - b.distM);
+
+    cache[cacheId] = { fetchedAt: Date.now(), items };
+    localStorage.setItem(GPLACES_CACHE_KEY, JSON.stringify(cache));
+    return { ok: true, items };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Google Places 連線失敗', items: cached?.items || [] };
+  }
 }
