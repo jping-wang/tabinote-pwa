@@ -15,9 +15,18 @@ import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v25';
+const APP_VERSION = 'v26';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v26',
+    date: '2026-12-08',
+    title: '旅伴設定跟隨雲端同步設定檔',
+    items: [
+      '每組雲端設定檔（Supabase / Firebase）現在會各自記憶專屬的「旅伴名單」與「我的編輯者身份」。',
+      '切換不同雲端群組時會自動套用該群組的旅伴設定，接收旅伴雲端更新時也不會被蓋掉自己的編輯者身份。'
+    ]
+  },
   {
     version: 'v25',
     date: '2026-12-08',
@@ -1764,7 +1773,10 @@ function openCollabModal() {
     </div>
 
     <div class="ios-card p-4 space-y-3">
-      <div class="text-sm font-extrabold text-[var(--t-ink)]">1. 編輯者身份</div>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">1. 編輯者身份</span>
+        ${collab.isCloudEnabled() ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] truncate max-w-[55%]">跟隨：${esc(collab.cloudCfg.name)}</span>` : ''}
+      </div>
       <div class="flex flex-wrap gap-2">
         ${trip.members.map((m) => {
           const isCur = trip.currentUser === m;
@@ -1866,7 +1878,11 @@ function openCollabModal() {
   modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
 
   box.querySelectorAll('[data-action="switch-user"]').forEach((btn) => {
-    btn.onclick = () => { trip.currentUser = btn.dataset.member; persist(); openCollabModal(); showToast(`已切換為「${trip.currentUser}」`); };
+    btn.onclick = () => {
+      trip.currentUser = btn.dataset.member;
+      collab.updateActiveProfileCompanions(trip.members, trip.currentUser);
+      persist(); openCollabModal(); showToast(`已切換為「${trip.currentUser}」`);
+    };
   });
   box.querySelectorAll('[data-action="remove-member"]').forEach((btn) => {
     btn.onclick = () => {
@@ -1879,10 +1895,12 @@ function openCollabModal() {
       const prevUser = trip.currentUser;
       trip.members.splice(idx, 1);
       if (trip.currentUser === name) trip.currentUser = trip.members[0];
+      collab.updateActiveProfileCompanions(trip.members, trip.currentUser);
       persist(); openCollabModal();
       showToast(`已移除旅伴「${name}」`, () => {
         if (!trip.members.includes(name)) trip.members.splice(Math.min(idx, trip.members.length), 0, name);
         if (prevUser === name) trip.currentUser = name;
+        collab.updateActiveProfileCompanions(trip.members, trip.currentUser);
         persist(); openCollabModal(); showToast(`已復原旅伴「${name}」`);
       });
     };
@@ -1890,7 +1908,11 @@ function openCollabModal() {
   document.getElementById('addMemberForm').onsubmit = (e) => {
     e.preventDefault();
     const name = e.target.memberName.value.trim();
-    if (name && !trip.members.includes(name)) { trip.members.push(name); trip.currentUser = name; persist(); openCollabModal(); }
+    if (name && !trip.members.includes(name)) {
+      trip.members.push(name); trip.currentUser = name;
+      collab.updateActiveProfileCompanions(trip.members, trip.currentUser);
+      persist(); openCollabModal();
+    }
   };
   document.getElementById('copyShareLinkBtn').onclick = async () => {
     const { url, strippedCount } = collab.createShareUrl(workspace);
@@ -1959,6 +1981,13 @@ function openCollabModal() {
 
       if (shouldUseCloud) {
         workspace = check.data.state;
+        const nextTrip = getActiveTrip();
+        if (nextTrip) {
+          if (collab.cloudCfg.currentUser && nextTrip.members?.includes(collab.cloudCfg.currentUser)) {
+            nextTrip.currentUser = collab.cloudCfg.currentUser;
+          }
+          collab.updateActiveProfileCompanions(nextTrip.members, nextTrip.currentUser);
+        }
         collab.saveLocalOnly(workspace);
         clampSelectedDay();
         collab.startCloudSync(() => workspace.updatedAt);
@@ -1970,6 +1999,17 @@ function openCollabModal() {
       }
     }
 
+    const curTrip = getActiveTrip();
+    if (curTrip) {
+      if (Array.isArray(collab.cloudCfg.members) && collab.cloudCfg.members.length > 0) {
+        curTrip.members = collab.cloudCfg.members.slice();
+        curTrip.currentUser = collab.cloudCfg.currentUser && curTrip.members.includes(collab.cloudCfg.currentUser)
+          ? collab.cloudCfg.currentUser
+          : curTrip.members[0];
+      } else {
+        collab.updateActiveProfileCompanions(curTrip.members, curTrip.currentUser);
+      }
+    }
     workspace.updatedAt = Date.now();
     const pushed = await collab.pushToCloud(workspace);
     collab.saveLocalOnly(workspace);
@@ -1983,6 +2023,15 @@ function openCollabModal() {
     btn.onclick = async () => {
       const switched = collab.switchCloudProfile(btn.dataset.id);
       if (!switched) return;
+      const curTrip = getActiveTrip();
+      if (curTrip && Array.isArray(switched.members) && switched.members.length > 0) {
+        curTrip.members = switched.members.slice();
+        curTrip.currentUser = switched.currentUser && curTrip.members.includes(switched.currentUser)
+          ? switched.currentUser
+          : curTrip.members[0];
+        collab.saveLocalOnly(workspace);
+        render();
+      }
       await connectAndSyncActiveCloud(null);
     };
   });
@@ -2018,7 +2067,9 @@ function openCollabModal() {
       provider,
       url: urlVal,
       anonKey: anonKeyVal,
-      roomId: roomVal
+      roomId: roomVal,
+      members: idVal ? undefined : trip.members.slice(),
+      currentUser: idVal ? undefined : trip.currentUser
     });
     await connectAndSyncActiveCloud(submitBtn);
   };

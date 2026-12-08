@@ -35,13 +35,18 @@ function normalizeProfile(raw = {}) {
   const provider = raw.provider === 'supabase' || (/supabase\.co/i.test(url) && raw.provider !== 'firebase')
     ? 'supabase'
     : 'firebase';
+  const members = Array.isArray(raw.members)
+    ? raw.members.map((m) => String(m || '').trim()).filter(Boolean)
+    : [];
   return {
     id: raw.id || `cp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     name: String(raw.name || '').trim() || (provider === 'supabase' ? 'Supabase 雲端' : 'Firebase 雲端'),
     provider,
     url,
     anonKey: String(raw.anonKey || '').trim(),
-    roomId: sanitizeRoomId(raw.roomId)
+    roomId: sanitizeRoomId(raw.roomId),
+    members,
+    currentUser: String(raw.currentUser || '').trim()
   };
 }
 
@@ -243,13 +248,17 @@ export class CollabEngine {
   }
 
   saveCloudProfile(cfg) {
-    const normalized = normalizeProfile(cfg);
-    // Match by explicit id or same provider+url+roomId
     const existingIdx = this.cloudStore.profiles.findIndex(
-      (p) => (cfg.id && p.id === cfg.id) || (p.provider === normalized.provider && p.url === normalized.url && p.roomId === normalized.roomId)
+      (p) => (cfg.id && p.id === cfg.id) || (p.provider === (cfg.provider || 'firebase') && p.url === sanitizeCloudUrl(cfg.url) && p.roomId === sanitizeRoomId(cfg.roomId))
     );
+    const prev = existingIdx >= 0 ? this.cloudStore.profiles[existingIdx] : null;
+    const normalized = normalizeProfile({
+      ...cfg,
+      members: cfg.members && cfg.members.length ? cfg.members : (prev?.members || []),
+      currentUser: cfg.currentUser || prev?.currentUser || ''
+    });
     if (existingIdx >= 0) {
-      normalized.id = this.cloudStore.profiles[existingIdx].id;
+      normalized.id = prev.id;
       this.cloudStore.profiles[existingIdx] = normalized;
     } else {
       this.cloudStore.profiles.push(normalized);
@@ -258,6 +267,20 @@ export class CollabEngine {
     this.cloudCfg = normalized;
     this.saveCloudProfilesStore();
     return normalized;
+  }
+
+  updateActiveProfileCompanions(members, currentUser) {
+    if (!this.cloudCfg?.id) return;
+    const cleanMembers = Array.isArray(members) ? members.map((m) => String(m || '').trim()).filter(Boolean) : [];
+    const cleanUser = String(currentUser || '').trim();
+    this.cloudCfg.members = cleanMembers;
+    this.cloudCfg.currentUser = cleanUser;
+    const idx = this.cloudStore.profiles.findIndex((p) => p.id === this.cloudCfg.id);
+    if (idx >= 0) {
+      this.cloudStore.profiles[idx].members = cleanMembers;
+      this.cloudStore.profiles[idx].currentUser = cleanUser;
+      this.saveCloudProfilesStore();
+    }
   }
 
   switchCloudProfile(id) {
@@ -432,6 +455,16 @@ export class CollabEngine {
     if (parsed.updatedAt === this.lastPushedUpdatedAt) return false;
 
     this.lastSyncAt = Date.now();
+    // Preserve this device's own currentUser for the active cloud profile, and sync profile's member list
+    const activeTrip = (parsed.state.trips || []).find((t) => t.id === parsed.state.activeTripId) || parsed.state.trips?.[0];
+    if (activeTrip && this.isCloudEnabled()) {
+      if (this.cloudCfg.currentUser && activeTrip.members?.includes(this.cloudCfg.currentUser)) {
+        activeTrip.currentUser = this.cloudCfg.currentUser;
+      }
+      if (Array.isArray(activeTrip.members) && activeTrip.members.length > 0) {
+        this.updateActiveProfileCompanions(activeTrip.members, activeTrip.currentUser);
+      }
+    }
     this.saveLocalOnly(parsed.state);
     const notice = silent
       ? ''
