@@ -9,15 +9,24 @@ import {
   createNewTrip,
   createInitialWorkspaceState
 } from './data.js';
-import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd } from './api.js';
+import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd, fetchNearbyPlaces } from './api.js';
 import { CollabEngine, calculateSplitSettlements } from './collab.js';
 import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
-const APP_VERSION = 'v26';
+const APP_VERSION = 'v27';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v27',
+    date: '2026-12-08',
+    title: '附近店家改為真實定位與所選城市查詢',
+    items: [
+      '「附近」分頁支援點擊「使用目前位置 (GPS)」取得手機真實座標周邊的餐廳、咖啡、藥妝超商與景點。',
+      '切換不同日期或城市時，改為即時查詢該城市座標周邊真實店家（OpenStreetMap），不再固定顯示東京預設清單。'
+    ]
+  },
   {
     version: 'v26',
     date: '2026-12-08',
@@ -131,6 +140,10 @@ const ui = {
   nearbyFilter: '全部',
   nearbyOpenOnly: true,
   weatherByCity: {},
+  nearbyPlacesByKey: {},
+  nearbyLoading: false,
+  nearbyGps: null, // { lat, lng }
+  nearbyUseGps: false,
   deferredInstallPrompt: null,
   isXLargeFont: localStorage.getItem(FONT_PREF_KEY) === '1',
   themeOverride: localStorage.getItem(THEME_MODE_KEY) || 'auto'
@@ -522,6 +535,34 @@ async function ensureWeatherForSelectedDay() {
   }));
   updateHeaderClock();
   if (ui.activeTab === 'itinerary') render();
+}
+
+async function ensureNearbyPlaces(forceRefresh = false) {
+  const trip = getActiveTrip();
+  const profile = getActiveProfile();
+  const day = trip.days[ui.selectedDayIdx];
+  if (!day) return;
+  const fallbackCity = Object.keys(profile.cities)[0] || 'tokyo';
+  const dayCities = day.cities && day.cities.length > 0 ? day.cities : [fallbackCity];
+  const activeCityKey = dayCities.includes(ui.selectedNearbyCityKey) ? ui.selectedNearbyCityKey : dayCities[0];
+  const cityInfo = getCityInfo(activeCityKey);
+
+  const targetLat = ui.nearbyUseGps && ui.nearbyGps ? ui.nearbyGps.lat : cityInfo.lat;
+  const targetLng = ui.nearbyUseGps && ui.nearbyGps ? ui.nearbyGps.lng : cityInfo.lng;
+  const cacheKey = ui.nearbyUseGps && ui.nearbyGps
+    ? `gps_${ui.nearbyGps.lat.toFixed(2)}_${ui.nearbyGps.lng.toFixed(2)}`
+    : `city_${profile.code}_${activeCityKey}`;
+
+  if (!forceRefresh && ui.nearbyPlacesByKey[cacheKey]) return;
+
+  ui.nearbyLoading = true;
+  if (ui.activeTab === 'nearby') render();
+  const items = await fetchNearbyPlaces(targetLat, targetLng);
+  ui.nearbyLoading = false;
+  if (Array.isArray(items)) {
+    ui.nearbyPlacesByKey[cacheKey] = items;
+  }
+  if (ui.activeTab === 'nearby') render();
 }
 
 function parseTimeMinutes(timeStr) {
@@ -1293,72 +1334,93 @@ function renderNearby() {
   const activeCityKey = dayCities.includes(ui.selectedNearbyCityKey) ? ui.selectedNearbyCityKey : dayCities[0];
   const cityInfo = getCityInfo(activeCityKey);
 
-  const cityList = profile.nearbyPresets?.[activeCityKey] || Object.values(profile.nearbyPresets || {})[0] || [];
+  const usingGps = Boolean(ui.nearbyUseGps && ui.nearbyGps);
+  const cacheKey = usingGps
+    ? `gps_${ui.nearbyGps.lat.toFixed(2)}_${ui.nearbyGps.lng.toFixed(2)}`
+    : `city_${profile.code}_${activeCityKey}`;
+  const liveList = ui.nearbyPlacesByKey[cacheKey];
+  const presetList = !usingGps && profile.nearbyPresets?.[activeCityKey] ? profile.nearbyPresets[activeCityKey] : [];
+  const cityList = Array.isArray(liveList) && liveList.length > 0 ? liveList : presetList;
   const filtered = cityList.filter((p) => (ui.nearbyFilter === '全部' || p.type === ui.nearbyFilter) && (!ui.nearbyOpenOnly || p.openNow));
 
   const quickMaps = (profile.nearbyQuickSearches || []).map((m) => ({
     label: m.label.replace(/^[^\u4e00-\u9fffA-Za-z0-9]+/, '').trim(),
-    q: `${m.q} ${cityInfo.name} ${profile.mapQuery}`.trim()
+    url: usingGps
+      ? `https://www.google.com/maps/search/${encodeURIComponent(m.q)}/@${ui.nearbyGps.lat},${ui.nearbyGps.lng},15z`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${m.q} ${cityInfo.name} ${profile.mapQuery}`.trim())}`
   }));
 
   return `
-    ${dayCities.length > 1 ? `
-      <div class="flex gap-1.5 overflow-x-auto hide-scrollbar">
-        ${dayCities.map((ck) => `
-          <button data-action="select-nearby-city" data-city="${esc(ck)}" class="shrink-0 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition ${
-            ck === activeCityKey ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
-          }">${icon('mapPin', 13)}<span>${esc(getCityInfo(ck).name)}</span></button>
-        `).join('')}
-      </div>
-    ` : ''}
+    <!-- Location Source Bar: GPS vs Day Cities -->
+    <div class="flex gap-1.5 overflow-x-auto hide-scrollbar">
+      <button type="button" data-action="use-gps-nearby" class="shrink-0 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+        usingGps ? 'bg-[var(--t-primary)] text-white shadow-sm' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]'
+      }">${icon('navigation', 13)}<span>${usingGps ? '目前位置 ✓' : '目前位置 (GPS)'}</span></button>
+      ${dayCities.map((ck) => `
+        <button data-action="select-nearby-city" data-city="${esc(ck)}" class="shrink-0 inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition ${
+          !usingGps && ck === activeCityKey ? 'bg-[var(--t-primary)] text-white shadow-sm' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
+        }">${icon('mapPin', 13)}<span>${esc(getCityInfo(ck).name)}</span></button>
+      `).join('')}
+    </div>
 
     <section class="ios-card p-3.5 space-y-2.5">
-      <div class="text-sm font-extrabold text-[var(--t-ink)]">在 Google 地圖搜尋「${esc(cityInfo.name)}」附近</div>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">
+        在 Google 地圖搜尋「${usingGps ? '目前定位' : esc(cityInfo.name)}」附近
+      </div>
       <div class="grid grid-cols-2 gap-2">
         ${quickMaps.map((m) => `
-          <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(m.q)}" target="_blank" rel="noopener" class="inline-flex items-center justify-between py-2.5 px-3 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold">
+          <a href="${m.url}" target="_blank" rel="noopener" class="inline-flex items-center justify-between py-2.5 px-3 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold">
             <span class="truncate">${esc(m.label)}</span>${icon('external', 13)}
           </a>
         `).join('')}
       </div>
     </section>
 
-    ${cityList.length > 0 ? `
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex gap-1.5 overflow-x-auto hide-scrollbar">
-          ${['全部', '餐廳', '咖啡', '藥妝', '景點'].map((cat) => `
-            <button data-action="nearby-filter" data-cat="${cat}" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition ${
-              ui.nearbyFilter === cat ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
-            }">${cat}</button>
-          `).join('')}
-        </div>
-        <label class="shrink-0 flex items-center gap-1.5 text-xs font-bold text-[var(--t-ink)] cursor-pointer">
-          <input id="openOnlyCheckbox" type="checkbox" ${ui.nearbyOpenOnly ? 'checked' : ''} class="w-4 h-4 accent-[var(--t-primary)]" />營業中
-        </label>
+    <div class="flex items-center justify-between gap-2">
+      <div class="flex gap-1.5 overflow-x-auto hide-scrollbar">
+        ${['全部', '餐廳', '咖啡', '藥妝', '景點'].map((cat) => `
+          <button data-action="nearby-filter" data-cat="${cat}" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition ${
+            ui.nearbyFilter === cat ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
+          }">${cat}</button>
+        `).join('')}
       </div>
+      <button type="button" data-action="refresh-nearby" class="shrink-0 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-muted)]">
+        ${icon('refresh', 12)}<span>重整</span>
+      </button>
+    </div>
 
+    ${ui.nearbyLoading ? `
+      <div class="ios-card p-6 text-center text-sm font-semibold text-[var(--t-muted)]">
+        正在搜尋「${usingGps ? '目前定位' : esc(cityInfo.name)}」周邊真實店家...
+      </div>
+    ` : filtered.length === 0 ? `
+      <div class="ios-card p-6 text-center text-sm text-[var(--t-muted)]">
+        「${usingGps ? '目前定位' : esc(cityInfo.name)}」目前查無此分類資料，可使用上方 Google 地圖搜尋。
+      </div>
+    ` : `
       <div class="space-y-2.5">
         ${filtered.map((p) => {
-          const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${p.name} ${cityInfo.name} ${profile.mapQuery}`.trim())}&travelmode=walking`;
+          const dest = p.lat && p.lng ? `${p.lat},${p.lng}` : `${p.name} ${cityInfo.name} ${profile.mapQuery}`.trim();
+          const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}&travelmode=walking`;
           return `
             <div class="ios-card p-3.5 space-y-2.5">
               <div class="flex items-start justify-between gap-2">
-                <div>
+                <div class="min-w-0">
                   <div class="text-base font-extrabold text-[var(--t-ink)]">${esc(p.name)}</div>
-                  <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">評分 ${p.rating} · 步行 ${p.walkMin} 分 · ${esc(p.price)}</div>
+                  <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">
+                    ${esc(p.type)} · 步行約 ${p.walkMin} 分${p.price && p.price !== p.type ? ` · ${esc(p.price)}` : ''}
+                  </div>
                 </div>
-                <span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full ${
-                  p.openNow ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)]' : 'bg-[var(--t-danger-bg)] text-[var(--t-danger)]'
-                }">${p.openNow ? '營業中' : '打烊'}</span>
+                <span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${p.distM ? `${p.distM}m` : '推薦'}</span>
               </div>
               <div class="grid grid-cols-2 gap-2">
                 <a href="${navUrl}" target="_blank" rel="noopener" class="inline-flex items-center justify-center gap-1 py-2.5 rounded-xl kyoto-btn-primary text-xs font-extrabold">${icon('navigation', 14)}<span>馬上導航</span></a>
-                <button data-action="add-nearby-spot" data-id="${p.id}" data-city="${esc(activeCityKey)}" class="inline-flex items-center justify-center gap-1 py-2.5 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('plus', 14)}<span>加入 Day ${day.dayNumber}</span></button>
+                <button data-action="add-nearby-spot" data-id="${esc(p.id)}" data-cache="${esc(cacheKey)}" data-city="${esc(activeCityKey)}" class="inline-flex items-center justify-center gap-1 py-2.5 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('plus', 14)}<span>加入 Day ${day.dayNumber}</span></button>
               </div>
             </div>`;
         }).join('')}
       </div>
-    ` : ''}
+    `}
   `;
 }
 
@@ -3294,16 +3356,34 @@ function bindDynamicEvents() {
   });
 
   // Nearby handlers
-  main.querySelectorAll('[data-action="select-nearby-city"]').forEach((btn) => { btn.onclick = () => { ui.selectedNearbyCityKey = btn.dataset.city; render(); }; });
+  main.querySelectorAll('[data-action="use-gps-nearby"]').forEach((btn) => {
+    btn.onclick = () => {
+      if (!('geolocation' in navigator)) { showToast('此瀏覽器不支援定位功能'); return; }
+      showToast('正在取得目前 GPS 位置...');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          ui.nearbyGps = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          ui.nearbyUseGps = true;
+          ensureNearbyPlaces(true);
+        },
+        () => showToast('無法取得定位，請確認已允許位置權限'),
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    };
+  });
+  main.querySelectorAll('[data-action="select-nearby-city"]').forEach((btn) => {
+    btn.onclick = () => { ui.nearbyUseGps = false; ui.selectedNearbyCityKey = btn.dataset.city; render(); ensureNearbyPlaces(); };
+  });
   main.querySelectorAll('[data-action="nearby-filter"]').forEach((btn) => { btn.onclick = () => { ui.nearbyFilter = btn.dataset.cat; render(); }; });
-  const openOnlyChk = document.getElementById('openOnlyCheckbox');
-  if (openOnlyChk) openOnlyChk.onchange = () => { ui.nearbyOpenOnly = openOnlyChk.checked; render(); };
+  main.querySelectorAll('[data-action="refresh-nearby"]').forEach((btn) => { btn.onclick = () => ensureNearbyPlaces(true); });
   main.querySelectorAll('[data-action="add-nearby-spot"]').forEach((btn) => {
     btn.onclick = () => {
       const day = trip.days[ui.selectedDayIdx];
-      const list = profile.nearbyPresets?.[btn.dataset.city] || Object.values(profile.nearbyPresets || {})[0] || [];
-      const p = list.find((x) => x.id === btn.dataset.id); if (!p) return;
-      day.items.push({ id: 'it-' + Date.now(), time: '彈性', title: p.name, category: p.type === '餐廳' || p.type === '咖啡' ? '美食' : p.type, transport: `步行 ${p.walkMin} 分`, note: `評分 ${p.rating} · ${p.price}`, mapsUrl: '', photos: [], addedBy: trip.currentUser });
+      const live = ui.nearbyPlacesByKey[btn.dataset.cache] || [];
+      const preset = profile.nearbyPresets?.[btn.dataset.city] || [];
+      const p = live.find((x) => x.id === btn.dataset.id) || preset.find((x) => x.id === btn.dataset.id);
+      if (!p) return;
+      day.items.push({ id: 'it-' + Date.now(), time: '彈性', title: p.name, category: p.type === '餐廳' || p.type === '咖啡' ? '美食' : p.type, transport: `步行 ${p.walkMin} 分`, note: p.price || '', mapsUrl: p.lat && p.lng ? `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}` : '', photos: [], addedBy: trip.currentUser });
       persist(); showToast(`已加入 Day ${day.dayNumber}：${p.name}`);
     };
   });
@@ -3311,7 +3391,12 @@ function bindDynamicEvents() {
 
 // --- Bootstrapping ---
 document.querySelectorAll('.nav-btn').forEach((btn) => {
-  btn.onclick = () => { ui.activeTab = btn.dataset.tab; render(); if (ui.activeTab === 'itinerary') ensureWeatherForSelectedDay(); };
+  btn.onclick = () => {
+    ui.activeTab = btn.dataset.tab;
+    render();
+    if (ui.activeTab === 'itinerary') ensureWeatherForSelectedDay();
+    else if (ui.activeTab === 'nearby') ensureNearbyPlaces();
+  };
 });
 document.getElementById('openTripManagerBtn').onclick = () => { ui.activeTab = 'trips'; render(); };
 document.getElementById('openToolboxBtn').onclick = openToolboxModal;

@@ -218,3 +218,105 @@ export async function fetchLiveRateToTwd(currencyCode = 'JPY') {
 }
 
 export const fetchLiveJpyToTwdRate = () => fetchLiveRateToTwd('JPY');
+
+const NEARBY_CACHE_KEY = 'tabinote_nearby_cache_v1';
+
+function calcDistanceMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function mapOsmTagsToNearbyItem(el, originLat, originLng) {
+  const tags = el.tags || {};
+  const name = tags['name:zh-Hant'] || tags['name:zh'] || tags.name || tags['name:en'] || '';
+  if (!name) return null;
+
+  let type = '景點';
+  if (tags.amenity === 'cafe') type = '咖啡';
+  else if (tags.amenity === 'restaurant' || tags.amenity === 'fast_food') type = '餐廳';
+  else if (tags.shop === 'chemist' || tags.shop === 'convenience' || tags.shop === 'supermarket' || tags.shop === 'mall') type = '藥妝';
+  else if (tags.tourism) type = '景點';
+
+  const distM = calcDistanceMeters(originLat, originLng, el.lat, el.lon);
+  const walkMin = Math.max(1, Math.round(distM / 75));
+  const subParts = [];
+  if (tags.cuisine) subParts.push(tags.cuisine.split(';')[0]);
+  else if (tags.shop === 'chemist') subParts.push('藥妝');
+  else if (tags.shop === 'convenience') subParts.push('超商');
+  else if (tags.tourism) subParts.push('觀光景點');
+
+  return {
+    id: `osm-${el.id}`,
+    name,
+    type,
+    walkMin,
+    distM: Math.round(distM),
+    lat: el.lat,
+    lng: el.lon,
+    rating: tags['stars'] || 'OSM',
+    price: subParts.join(' · ') || type,
+    openNow: true,
+    openingHours: tags.opening_hours || ''
+  };
+}
+
+export async function fetchNearbyPlaces(lat, lng) {
+  if (lat == null || lng == null || isNaN(lat) || isNaN(lng)) return [];
+  const cacheId = `${Number(lat).toFixed(2)}_${Number(lng).toFixed(2)}`;
+  let cache = {};
+  try {
+    cache = JSON.parse(localStorage.getItem(NEARBY_CACHE_KEY) || '{}');
+  } catch (_) {}
+  const cached = cache[cacheId];
+  if (cached && Date.now() - cached.fetchedAt < 30 * 60 * 1000 && Array.isArray(cached.items)) {
+    return cached.items;
+  }
+
+  const query = `[out:json][timeout:10];(
+    node["amenity"~"^(restaurant|cafe|fast_food)$"](around:1200,${lat},${lng});
+    node["shop"~"^(chemist|convenience|supermarket|mall)$"](around:1200,${lat},${lng});
+    node["tourism"~"^(attraction|museum|viewpoint)$"](around:1200,${lat},${lng});
+  );out body 45;`;
+
+  const endpoints = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter'
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+      if (!res.ok) continue;
+      const json = await res.json();
+      const seen = new Set();
+      const items = (json.elements || [])
+        .map((el) => mapOsmTagsToNearbyItem(el, lat, lng))
+        .filter((it) => {
+          if (!it) return false;
+          if (seen.has(it.name)) return false;
+          seen.add(it.name);
+          return true;
+        })
+        .sort((a, b) => a.distM - b.distM)
+        .slice(0, 30);
+
+      cache[cacheId] = { fetchedAt: Date.now(), items };
+      localStorage.setItem(NEARBY_CACHE_KEY, JSON.stringify(cache));
+      return items;
+    } catch (_) {}
+  }
+
+  return cached?.items || null;
+}
