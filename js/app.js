@@ -16,9 +16,18 @@ import { icon } from './icons.js';
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
-const APP_VERSION = 'v28';
+const APP_VERSION = 'v29';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v29',
+    date: '2026-12-09',
+    title: '支援匯出行程 CSV 與匯入新增／覆蓋選項',
+    items: [
+      '「旅程」分頁新增「匯出行程 CSV」，可直接匯出完整行程（含景點、新幹線交通與航班）用 Excel 編輯。',
+      '匯入行程 CSV 時會跳出選擇視窗，可自由選擇「新增到現有行程」或「覆蓋現有行程」（均支援 5 秒復原）。'
+    ]
+  },
   {
     version: 'v28',
     date: '2026-12-08',
@@ -719,12 +728,13 @@ function renderTrips() {
         <button type="button" data-action="copy-text-itinerary" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('copy', 15)}<span>複製文字行程</span></button>
         <button type="button" data-action="export-expenses-csv" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('download', 15)}<span>匯出記帳 CSV</span></button>
       </div>
-      <div class="grid grid-cols-2 gap-2">
-        <button type="button" data-action="download-itinerary-csv-template" class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('download', 15)}<span>下載行程範本</span></button>
-        <label class="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold cursor-pointer">
-          ${icon('plus', 15)}<span>匯入行程 CSV</span>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button type="button" data-action="export-itinerary-csv" class="inline-flex items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-extrabold">${icon('download', 14)}<span>匯出行程</span></button>
+        <label class="inline-flex items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold cursor-pointer">
+          ${icon('plus', 14)}<span>匯入 CSV</span>
           <input id="importItineraryCsvInput" type="file" accept=".csv,text/csv" class="hidden" />
         </label>
+        <button type="button" data-action="download-itinerary-csv-template" class="inline-flex items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)] text-xs font-bold">${icon('checklist', 14)}<span>CSV 範本</span></button>
       </div>
       <div class="flex items-center justify-between pt-2.5 border-t border-[var(--t-sep)]">
         <span class="text-xs font-semibold text-[var(--t-muted)]">版本 ${APP_VERSION} · 自動同步 GitHub</span>
@@ -2667,6 +2677,46 @@ function exportExpensesCsv() {
   showToast('已下載 Excel 記帳報表 (.csv)');
 }
 
+function exportItineraryCsv() {
+  const trip = getActiveTrip();
+  const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = [
+    ['日期', '時間', '類型', '名稱或車次班機', '交通方式或車程', '出發站或機場', '出發月台或航廈', '抵達站或機場', '抵達月台或航廈', '抵達時間', '座位或訂位代號', 'Google地圖連結', '備註']
+  ];
+  trip.days.forEach((d) => {
+    const dateCell = d.isoDate || d.date;
+    (d.items || []).forEach((it) => {
+      if (it.flight) {
+        const fl = it.flight;
+        rows.push([
+          dateCell, fl.depTime || it.time, '航班', `${fl.flightNo || ''} ${fl.airline || ''}`.trim() || it.title,
+          it.transport || '', fl.depAirport || '', fl.depTerminal || '', fl.arrAirport || '', fl.arrTerminal || '',
+          fl.arrTime || '', fl.bookingRef || '', '', it.note || ''
+        ]);
+      } else if (it.transit) {
+        const tr = it.transit;
+        rows.push([
+          dateCell, tr.depTime || it.time, tr.transitType || '交通列車', tr.lineName || it.title,
+          it.transport || '', tr.depStation || '', tr.depPlatform || '', tr.arrStation || '', tr.arrPlatform || '',
+          tr.arrTime || '', tr.seatInfo || '', '', it.note || ''
+        ]);
+      } else {
+        rows.push([
+          dateCell, it.time || '', it.category || '景點', it.title || '',
+          it.transport || '', '', '', '', '', '', '', it.mapsUrl || '', it.note || ''
+        ]);
+      }
+    });
+  });
+  const csv = '\uFEFF' + rows.map((r) => r.map(csvEsc).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `TabiNote-行程-${trip.startDate || 'trip'}.csv`;
+  a.click();
+  showToast('已匯出行程 CSV 檔案');
+}
+
 function downloadItineraryCsvTemplate() {
   const trip = getActiveTrip();
   const d1 = trip.days?.[0]?.date || '12/15';
@@ -2747,9 +2797,8 @@ function importItineraryCsvText(csvText) {
   const header = rows[0];
   const looksLikeHeader = header.some((h) => /日期|時間|類型|名稱|date|title/i.test(h));
   const dataRows = looksLikeHeader ? rows.slice(1) : rows;
-  const backupDays = JSON.parse(JSON.stringify(trip.days));
 
-  let importedCount = 0;
+  const parsedEntries = [];
   let skippedCount = 0;
 
   dataRows.forEach((cols, rIdx) => {
@@ -2762,12 +2811,13 @@ function importItineraryCsvText(csvText) {
     const time = (rawTime || '09:00').trim();
     const title = (rawTitle || `${depPlace} → ${arrPlace}`).trim();
     const uid = `${Date.now()}-${rIdx}`;
+    let item;
 
     if (/航班|飛機|flight/i.test(kind)) {
       const parts = title.split(/\s+/);
       const flightNo = (parts[0] || title).toUpperCase();
       const airline = parts.slice(1).join(' ');
-      trip.days[dayIdx].items.push({
+      item = {
         id: `it-fl-${uid}`,
         time,
         title,
@@ -2788,9 +2838,9 @@ function importItineraryCsvText(csvText) {
           bookingRef: (seatOrRef || '').trim().toUpperCase()
         },
         addedBy: trip.currentUser
-      });
+      };
     } else if (/交通列車|新幹線|特急|地鐵|巴士|渡輪|包車|transit/i.test(kind) || (depPlace && arrPlace)) {
-      trip.days[dayIdx].items.push({
+      item = {
         id: `it-tr-${uid}`,
         time,
         title,
@@ -2811,9 +2861,9 @@ function importItineraryCsvText(csvText) {
           seatInfo: (seatOrRef || '').trim()
         },
         addedBy: trip.currentUser
-      });
+      };
     } else {
-      trip.days[dayIdx].items.push({
+      item = {
         id: `it-csv-${uid}`,
         time,
         title,
@@ -2823,24 +2873,74 @@ function importItineraryCsvText(csvText) {
         mapsUrl: (rawMapsUrl || '').trim(),
         photos: [],
         addedBy: trip.currentUser
-      });
+      };
     }
-    importedCount++;
+    parsedEntries.push({ dayIdx, item });
   });
 
-  if (importedCount === 0) {
+  if (parsedEntries.length === 0) {
     showToast(skippedCount > 0 ? `日期格式無法對應目前旅程（略過 ${skippedCount} 筆）` : '沒有找到有效行程資料');
     return;
   }
 
-  ui.activeTab = 'itinerary';
-  persist();
-  const msg = skippedCount > 0 ? `已匯入 ${importedCount} 筆行程（略過 ${skippedCount} 筆日期不符）` : `已匯入 ${importedCount} 筆行程`;
-  showToast(msg, () => {
-    trip.days = backupDays;
+  openCsvImportChoiceModal(parsedEntries, skippedCount);
+}
+
+function openCsvImportChoiceModal(parsedEntries, skippedCount) {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  const trip = getActiveTrip();
+  const affectedDays = new Set(parsedEntries.map((e) => e.dayIdx)).size;
+
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between">
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)]">選擇匯入方式</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">取消</button>
+    </div>
+    <p class="text-xs font-semibold text-[var(--t-muted)] leading-relaxed">
+      共讀取到 <strong class="text-[var(--t-ink)]">${parsedEntries.length}</strong> 筆有效行程（涵蓋 ${affectedDays} 天）${skippedCount > 0 ? `，另有 ${skippedCount} 筆日期不符將略過` : ''}。請問要如何匯入「${esc(trip.tripTitle)}」？
+    </p>
+    <div class="space-y-2.5">
+      <button id="csvImportAppendBtn" type="button" class="w-full text-left ios-card p-4 space-y-1 active:scale-[0.99] transition border border-[var(--t-primary)]/40">
+        <div class="text-base font-extrabold text-[var(--t-primary)]">新增到現有行程（保留原本安排）</div>
+        <div class="text-xs text-[var(--t-muted)]">把 CSV 內的項目加到對應日期後面，不會刪除原本已排好的景點。</div>
+      </button>
+      <button id="csvImportOverwriteBtn" type="button" class="w-full text-left ios-card p-4 space-y-1 active:scale-[0.99] transition border border-[var(--t-danger)]/40">
+        <div class="text-base font-extrabold text-[var(--t-danger)]">覆蓋現有行程（清空舊行程後匯入）</div>
+        <div class="text-xs text-[var(--t-muted)]">先清空這趟旅程原本所有天數的行程，再完整匯入這份 CSV 的內容。</div>
+      </button>
+    </div>
+  `;
+
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+
+  const applyImport = (mode) => {
+    const backupDays = JSON.parse(JSON.stringify(trip.days));
+    if (mode === 'overwrite') {
+      trip.days.forEach((d) => { d.items = []; });
+    }
+    parsedEntries.forEach(({ dayIdx, item }) => {
+      trip.days[dayIdx].items.push(item);
+    });
+    modal.classList.add('hidden');
+    ui.activeTab = 'itinerary';
     persist();
-    showToast('已復原 CSV 匯入');
-  });
+    const actionLabel = mode === 'overwrite' ? '已覆蓋匯入' : '已新增匯入';
+    const msg = skippedCount > 0
+      ? `${actionLabel} ${parsedEntries.length} 筆行程（略過 ${skippedCount} 筆日期不符）`
+      : `${actionLabel} ${parsedEntries.length} 筆行程`;
+    showToast(msg, () => {
+      trip.days = backupDays;
+      persist();
+      showToast('已復原 CSV 匯入');
+    });
+  };
+
+  document.getElementById('csvImportAppendBtn').onclick = () => applyImport('append');
+  document.getElementById('csvImportOverwriteBtn').onclick = () => applyImport('overwrite');
 }
 
 function openEditItemModal(type, id) {
@@ -3304,6 +3404,7 @@ function bindDynamicEvents() {
   main.querySelectorAll('[data-action="edit-item"]').forEach((btn) => { btn.onclick = () => openEditItemModal(btn.dataset.type, btn.dataset.id); });
   main.querySelectorAll('[data-action="copy-text-itinerary"]').forEach((btn) => { btn.onclick = copyPlainTextItinerary; });
   main.querySelectorAll('[data-action="export-expenses-csv"]').forEach((btn) => { btn.onclick = exportExpensesCsv; });
+  main.querySelectorAll('[data-action="export-itinerary-csv"]').forEach((btn) => { btn.onclick = exportItineraryCsv; });
   main.querySelectorAll('[data-action="download-itinerary-csv-template"]').forEach((btn) => { btn.onclick = downloadItineraryCsvTemplate; });
   const importCsvInput = document.getElementById('importItineraryCsvInput');
   if (importCsvInput) {
