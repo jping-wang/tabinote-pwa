@@ -124,6 +124,7 @@ body.modal-open {
 #modalOverlay {
   overscroll-behavior: contain;
   touch-action: none;
+  animation: overlayFadeIn 0.18s ease-out;
 }
 
 #modalContent {
@@ -131,6 +132,17 @@ body.modal-open {
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   will-change: transform;
+  animation: sheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes overlayFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sheetSlideUp {
+  from { transform: translateY(28px); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
 }
 
 #modalContent > .ios-sheet-handle + div {

@@ -18,9 +18,18 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v34';
+const APP_VERSION = 'v35';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v35',
+    date: '2026-12-12',
+    title: '「下一站」高亮提醒與彈窗滑入動畫',
+    items: [
+      '當天第一個尚未完成的行程會自動加上「下一站」標記與左側醒目邊框，視線一眼鎖定。',
+      '所有底部彈窗新增 iOS 原生感滑入動畫，開關視覺更柔和流暢。'
+    ]
+  },
   {
     version: 'v34',
     date: '2026-12-12',
@@ -1051,18 +1060,22 @@ function renderItinerary() {
               <button type="button" data-action="toggle-hide-done" class="px-4 py-2 rounded-full bg-[var(--t-bg)] text-xs font-bold text-[var(--t-ink)]">顯示已完成項目</button>
             </div>`;
         }
+        const nextUpId = visibleEntries.find(({ item }) => !item.done)?.item.id || null;
         return visibleEntries.map(({ item, idx }) => {
+        const isNextUp = item.id === nextUpId;
+        const nextRing = isNextUp ? 'ring-2 ring-[var(--t-primary)]/35 border-l-4 border-l-[var(--t-primary)]' : '';
         if (item.category === '航班' || item.flight) {
           const fl = item.flight || {};
           const statusUrl = `https://www.google.com/search?q=${encodeURIComponent((fl.flightNo || item.title) + ' 航班動態')}`;
           const airportNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${fl.depAirport || ''} ${fl.depTerminal || ''}`)}&travelmode=transit`;
           return `
-            <article class="ios-card overflow-hidden ${item.done ? 'opacity-60' : ''}">
+            <article class="ios-card overflow-hidden ${item.done ? 'opacity-60' : nextRing}">
               <div class="bg-[var(--t-deep)] text-white px-4 py-2 flex items-center justify-between gap-2">
                 <div class="inline-flex items-center gap-2 font-extrabold text-sm">
                   ${icon('plane', 16)}
                   <span class="font-mono">${esc(fl.flightNo || '航班')}</span>
                   <span class="font-semibold opacity-90">${esc(fl.airline || '')}</span>
+                  ${isNextUp ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-white/25 text-white font-extrabold">下一站</span>` : ''}
                 </div>
                 <div class="flex items-center gap-2">
                   ${fl.bookingRef ? `<span class="text-xs font-mono px-2 py-0.5 rounded-full bg-white/20">${esc(fl.bookingRef)}</span>` : ''}
@@ -1109,12 +1122,13 @@ function renderItinerary() {
           const lookupUrl = `https://www.google.com/search?q=${encodeURIComponent(`${tr.depStation || ''} ${tr.arrStation || ''} ${tr.lineName || ''} 時刻表`)}`;
           const stationNavUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${tr.depStation || item.title} ${primaryCity.name}`)}&travelmode=transit`;
           return `
-            <article class="ios-card overflow-hidden ${item.done ? 'opacity-60' : ''}">
+            <article class="ios-card overflow-hidden ${item.done ? 'opacity-60' : nextRing}">
               <div class="bg-[var(--t-primary)] text-white px-4 py-2 flex items-center justify-between gap-2">
                 <div class="inline-flex items-center gap-2 font-extrabold text-sm min-w-0">
                   ${icon('train', 16)}
                   <span class="shrink-0 text-xs px-2 py-0.5 rounded-full bg-white/20">${esc(tr.transitType || '交通')}</span>
                   <span class="truncate">${esc(tr.lineName || item.title)}</span>
+                  ${isNextUp ? `<span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded-full bg-white/25 text-white font-extrabold">下一站</span>` : ''}
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   ${tr.seatInfo ? `<span class="text-xs font-mono px-2 py-0.5 rounded-full bg-white/20">${esc(tr.seatInfo)}</span>` : ''}
@@ -1160,12 +1174,13 @@ function renderItinerary() {
         const subLine = [item.transport, item.note].filter(Boolean).join(' · ');
 
         return `
-          <article class="ios-card p-3.5 space-y-2.5 ${item.done ? 'opacity-60' : ''}">
+          <article class="ios-card p-3.5 space-y-2.5 ${item.done ? 'opacity-60' : nextRing}">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 text-xs">
+                <div class="flex items-center gap-1.5 text-xs flex-wrap">
                   <span class="font-mono font-extrabold text-[var(--t-tint-text)] bg-[var(--t-tint)] px-2 py-0.5 rounded-full">${esc(item.time)}</span>
                   <span class="font-semibold text-[var(--t-muted)]">${esc(item.category)}</span>
+                  ${isNextUp ? `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-primary)] text-white">下一站</span>` : ''}
                 </div>
                 <h3 class="text-base font-extrabold text-[var(--t-ink)] leading-snug mt-1 ${item.done ? 'line-through' : ''}">${esc(item.title)}</h3>
                 ${subLine ? `<p class="text-xs font-medium text-[var(--t-muted)] mt-0.5 line-clamp-2">${esc(subLine)}</p>` : ''}
