@@ -17,9 +17,19 @@ const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
-const APP_VERSION = 'v31';
+const APP_VERSION = 'v32';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v32',
+    date: '2026-12-12',
+    title: '修正手機版介面遮擋與文字截斷',
+    items: [
+      '頂部標題列補齊 iPhone 瀏海／動態島安全區間距（safe-area-inset-top），並精簡時鐘標籤避免擠壓或遮擋「TabiNote 旅記」。',
+      '修正天氣卡片氣溫顯示被截斷的問題，改為自動換行排版，確保城市與氣溫完整顯示。',
+      '同步優化行程出發倒數、機場／車站名稱、記帳總額與底部彈窗／提示列的安全間距。'
+    ]
+  },
   {
     version: 'v31',
     date: '2026-12-12',
@@ -390,8 +400,8 @@ function updateHeaderClock() {
     const localStr = fmtTime(tz);
     const twStr = fmtTime('Asia/Taipei');
     const modeTag = ui.themeOverride === 'auto' ? '' : '·手動';
-    const label = localStr === twStr ? `${localStr}${modeTag}` : `${localStr} / 台${twStr}${modeTag}`;
-    el.innerHTML = `${svgIcon}<span>${label}</span>`;
+    el.innerHTML = `${svgIcon}<span>${localStr}${modeTag}</span>`;
+    el.title = localStr === twStr ? `當地時間 ${localStr}（點此切換早晚主題）` : `當地 ${localStr}｜台灣 ${twStr}（點此切換早晚主題）`;
   } catch (_) {
     el.innerHTML = `${svgIcon}<span>${isNight ? '夜間' : '日間'}</span>`;
   }
@@ -879,15 +889,17 @@ function renderItinerary() {
 
       ${w ? `
         <div class="pt-2 border-t border-[var(--t-sep)] space-y-1.5">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2 min-w-0">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2">
               <span class="text-2xl leading-none">${w.icon}</span>
-              <span class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(primaryCity.name)} ${w.temp}</span>
-              <span class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">${esc(day.date)} ${esc(w.sourceLabel || '預報')}</span>
+              <span class="text-sm font-extrabold text-[var(--t-ink)]">${esc(primaryCity.name)} <span class="font-mono">${esc(w.temp)}</span></span>
             </div>
-            <span class="shrink-0 text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
-              w.rainProb >= 40 ? 'bg-[var(--t-danger-bg)] text-[var(--t-danger)]' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'
-            }">${w.rainProb >= 40 ? `降雨 ${w.rainProb}% 帶傘` : `降雨 ${w.rainProb}%`}</span>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">${esc(day.date)} ${esc(w.sourceLabel || '預報')}</span>
+              <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
+                w.rainProb >= 40 ? 'bg-[var(--t-danger-bg)] text-[var(--t-danger)]' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'
+              }">${w.rainProb >= 40 ? `降雨 ${w.rainProb}% 帶傘` : `降雨 ${w.rainProb}%`}</span>
+            </div>
           </div>
           <div class="text-xs text-[var(--t-accent-text)] bg-[var(--t-accent-bg)] px-3 py-2 rounded-xl leading-relaxed">
             ${esc(w.advice)}
@@ -1022,16 +1034,16 @@ function renderItinerary() {
                 </div>
               </div>
               <div class="p-3.5 space-y-2.5">
-                <div class="grid grid-cols-3 items-center text-center bg-[var(--t-bg)] py-2.5 px-2 rounded-2xl">
-                  <div>
+                <div class="grid grid-cols-3 items-center text-center bg-[var(--t-bg)] py-2.5 px-2 rounded-2xl gap-1">
+                  <div class="min-w-0">
                     <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(fl.depTime || item.time)}</div>
-                    <div class="text-xs font-bold text-[var(--t-ink)] truncate">${esc(fl.depAirport || '')}</div>
+                    <div class="text-xs font-bold text-[var(--t-ink)] leading-tight break-words">${esc(fl.depAirport || '')}</div>
                     ${fl.depTerminal ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(fl.depTerminal)}</div>` : ''}
                   </div>
                   <div class="text-[var(--t-muted)] flex flex-col items-center">${icon('plane', 18)}<span class="text-[11px] mt-0.5">${esc(item.transport || '直飛')}</span></div>
-                  <div>
+                  <div class="min-w-0">
                     <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(fl.arrTime || '--:--')}</div>
-                    <div class="text-xs font-bold text-[var(--t-ink)] truncate">${esc(fl.arrAirport || '')}</div>
+                    <div class="text-xs font-bold text-[var(--t-ink)] leading-tight break-words">${esc(fl.arrAirport || '')}</div>
                     ${fl.arrTerminal ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(fl.arrTerminal)}</div>` : ''}
                   </div>
                 </div>
@@ -1074,16 +1086,16 @@ function renderItinerary() {
                 </div>
               </div>
               <div class="p-3.5 space-y-2.5">
-                <div class="grid grid-cols-3 items-center text-center bg-[var(--t-bg)] py-2.5 px-2 rounded-2xl">
-                  <div>
+                <div class="grid grid-cols-3 items-center text-center bg-[var(--t-bg)] py-2.5 px-2 rounded-2xl gap-1">
+                  <div class="min-w-0">
                     <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(tr.depTime || item.time)}</div>
-                    <div class="text-xs font-bold text-[var(--t-ink)] truncate">${esc(tr.depStation || '')}</div>
+                    <div class="text-xs font-bold text-[var(--t-ink)] leading-tight break-words">${esc(tr.depStation || '')}</div>
                     ${tr.depPlatform ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(tr.depPlatform)}</div>` : ''}
                   </div>
                   <div class="text-[var(--t-muted)] flex flex-col items-center">${icon('train', 18)}<span class="text-[11px] mt-0.5">${esc(item.transport || '乘車')}</span></div>
-                  <div>
+                  <div class="min-w-0">
                     <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(tr.arrTime || '--:--')}</div>
-                    <div class="text-xs font-bold text-[var(--t-ink)] truncate">${esc(tr.arrStation || '')}</div>
+                    <div class="text-xs font-bold text-[var(--t-ink)] leading-tight break-words">${esc(tr.arrStation || '')}</div>
                     ${tr.arrPlatform ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(tr.arrPlatform)}</div>` : ''}
                   </div>
                 </div>
