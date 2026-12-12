@@ -18,9 +18,17 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v35';
+const APP_VERSION = 'v36';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v36',
+    date: '2026-12-12',
+    title: '優化「下一站」卡片外框樣式',
+    items: [
+      '移除圓角卡片左側不均勻的粗邊框，改為貼合圓角的均勻外框光暈與「下一站」標籤，視覺更協調。'
+    ]
+  },
   {
     version: 'v35',
     date: '2026-12-12',
@@ -1063,7 +1071,7 @@ function renderItinerary() {
         const nextUpId = visibleEntries.find(({ item }) => !item.done)?.item.id || null;
         return visibleEntries.map(({ item, idx }) => {
         const isNextUp = item.id === nextUpId;
-        const nextRing = isNextUp ? 'ring-2 ring-[var(--t-primary)]/35 border-l-4 border-l-[var(--t-primary)]' : '';
+        const nextRing = isNextUp ? 'ring-2 ring-[var(--t-primary)]/40 shadow-md' : '';
         if (item.category === '航班' || item.flight) {
           const fl = item.flight || {};
           const statusUrl = `https://www.google.com/search?q=${encodeURIComponent((fl.flightNo || item.title) + ' 航班動態')}`;
