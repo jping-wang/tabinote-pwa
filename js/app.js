@@ -17,9 +17,20 @@ const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
-const APP_VERSION = 'v33';
+const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
+const APP_VERSION = 'v34';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v34',
+    date: '2026-12-12',
+    title: '彈窗置頂標題、隱藏已完成行程與複製到別天',
+    items: [
+      '所有彈窗標題列改為固定置頂（Sticky Header），滑到底部也能隨時點選「完成／關閉」。',
+      '行程列表新增「隱藏已完成」開關，可一鍵收起已打勾項目，直接專注下一站。',
+      '行程卡片「管理」新增「複製」到其他天數，連住飯店或去回程交通免重打。'
+    ]
+  },
   {
     version: 'v33',
     date: '2026-12-12',
@@ -212,7 +223,8 @@ const ui = {
   nearbyError: '',
   deferredInstallPrompt: null,
   isXLargeFont: localStorage.getItem(FONT_PREF_KEY) === '1',
-  themeOverride: localStorage.getItem(THEME_MODE_KEY) || 'auto'
+  themeOverride: localStorage.getItem(THEME_MODE_KEY) || 'auto',
+  hideDoneSpots: localStorage.getItem(HIDE_DONE_KEY) === '1'
 };
 
 let workspace = null;
@@ -924,10 +936,11 @@ function renderItinerary() {
     </section>
 
     <!-- Timeline Action Bar -->
-    <div class="flex items-center justify-between gap-2 px-0.5 pt-0.5">
+    <div class="flex items-center justify-between gap-2 px-0.5 pt-0.5 flex-wrap">
       <h2 class="text-sm font-extrabold text-[var(--t-ink)]">${day.date} 行程（${doneCount}/${day.items.length}）</h2>
-      <div class="flex items-center gap-1.5">
+      <div class="flex items-center gap-1.5 flex-wrap">
         ${todayDayIdx >= 0 && ui.selectedDayIdx !== todayDayIdx ? `<button type="button" data-action="jump-today" class="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-1.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">今天</button>` : ''}
+        ${doneCount > 0 ? `<button type="button" data-action="toggle-hide-done" class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-full border transition ${ui.hideDoneSpots ? 'bg-[var(--t-primary)] text-white border-[var(--t-primary)]' : 'bg-[var(--t-card)] border-[var(--t-sep)] text-[var(--t-muted)]'}">${ui.hideDoneSpots ? `已隱藏 ${doneCount}` : '隱藏已完成'}</button>` : ''}
         ${day.items.length > 1 ? `<button type="button" data-action="sort-day-time" class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-muted)]">${icon('sort', 13)}<span>排序</span></button>` : ''}
         <button type="button" data-action="toggle-add-form" class="inline-flex items-center gap-1 text-xs font-extrabold px-3.5 py-1.5 rounded-full kyoto-btn-primary shadow-sm">
           ${icon('plus', 14)}<span>${ui.showAddForm ? '收起' : '新增行程'}</span>
@@ -1024,11 +1037,21 @@ function renderItinerary() {
 
     <!-- Clean, Airy Itinerary Cards (1 Primary Action + 1 Edit/More Button) -->
     <div class="space-y-2.5">
-      ${day.items.length === 0 ? `
-        <div class="ios-card p-6 text-center text-sm font-semibold text-[var(--t-muted)]">
-          今天還沒有行程，點右上「新增行程」開始規劃。
-        </div>
-      ` : day.items.map((item, idx) => {
+      ${(() => {
+        const visibleEntries = day.items
+          .map((item, idx) => ({ item, idx }))
+          .filter(({ item }) => !ui.hideDoneSpots || !item.done);
+        if (day.items.length === 0) {
+          return `<div class="ios-card p-6 text-center text-sm font-semibold text-[var(--t-muted)]">今天還沒有行程，點右上「新增行程」開始規劃。</div>`;
+        }
+        if (visibleEntries.length === 0) {
+          return `
+            <div class="ios-card p-6 text-center space-y-2.5">
+              <div class="text-sm font-extrabold text-[var(--t-tint-text)]">今天 ${doneCount} 項行程已全部完成！</div>
+              <button type="button" data-action="toggle-hide-done" class="px-4 py-2 rounded-full bg-[var(--t-bg)] text-xs font-bold text-[var(--t-ink)]">顯示已完成項目</button>
+            </div>`;
+        }
+        return visibleEntries.map(({ item, idx }) => {
         if (item.category === '航班' || item.flight) {
           const fl = item.flight || {};
           const statusUrl = `https://www.google.com/search?q=${encodeURIComponent((fl.flightNo || item.title) + ' 航班動態')}`;
@@ -1174,7 +1197,8 @@ function renderItinerary() {
               </button>
             </div>
           </article>`;
-      }).join('')}
+        }).join('');
+      })()}
     </div>
   `;
 }
@@ -1797,14 +1821,15 @@ function openManageSpotModal(type, id, idx) {
       <button id="mgDelete" type="button" class="rounded-[20px] py-2.5 flex flex-col items-center gap-1 text-xs font-bold bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 16)}<span>刪除</span></button>
     </div>
 
-    <!-- Move to Another Day -->
+    <!-- Move or Copy to Another Day -->
     <section class="ios-card p-3.5 space-y-2">
-      <div class="text-xs font-extrabold text-[var(--t-ink)]">調整日期（移至其他天）</div>
+      <div class="text-xs font-extrabold text-[var(--t-ink)]">調整日期（移動或複製到別天）</div>
       <div class="flex gap-2">
-        <select id="mgTargetDaySelect" class="flex-1 px-3 py-2 ios-input text-xs font-bold">
+        <select id="mgTargetDaySelect" class="flex-1 min-w-0 px-3 py-2 ios-input text-xs font-bold">
           ${trip.days.map((d, dIdx) => `<option value="${dIdx}" ${dIdx === ui.selectedDayIdx ? 'selected' : ''}>Day ${d.dayNumber}｜${d.date}(${d.weekday})</option>`).join('')}
         </select>
-        <button id="mgMoveToDayBtn" type="button" class="px-4 py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold shrink-0">移動</button>
+        <button id="mgMoveToDayBtn" type="button" class="px-3 py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold shrink-0">移動</button>
+        <button id="mgCopyToDayBtn" type="button" class="px-3 py-2 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] text-xs font-extrabold shrink-0">複製</button>
       </div>
     </section>
 
@@ -1873,6 +1898,22 @@ function openManageSpotModal(type, id, idx) {
       persist();
       ensureWeatherForSelectedDay();
       showToast(`已復原回 Day ${trip.days[origIdx].dayNumber}`);
+    });
+  };
+  document.getElementById('mgCopyToDayBtn').onclick = () => {
+    const targetIdx = Number(document.getElementById('mgTargetDaySelect')?.value);
+    if (isNaN(targetIdx) || !trip.days[targetIdx]) return;
+    const cloned = JSON.parse(JSON.stringify(item));
+    cloned.id = `it-cp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    cloned.done = false;
+    trip.days[targetIdx].items.push(cloned);
+    modal.classList.add('hidden');
+    persist();
+    const targetDay = trip.days[targetIdx];
+    showToast(`已複製到 Day ${targetDay.dayNumber} (${targetDay.date})`, () => {
+      trip.days[targetIdx].items = trip.days[targetIdx].items.filter((i) => i.id !== cloned.id);
+      persist();
+      showToast('已復原複製');
     });
   };
   document.getElementById('mgDelete').onclick = () => {
@@ -3610,6 +3651,13 @@ function bindDynamicEvents() {
   main.querySelectorAll('[data-action="open-route-options"]').forEach((btn) => { btn.onclick = openRouteOptionsModal; });
   main.querySelectorAll('[data-action="sort-day-time"]').forEach((btn) => {
     btn.onclick = () => { trip.days[ui.selectedDayIdx].items.sort((a, b) => parseTimeMinutes(a.time) - parseTimeMinutes(b.time)); persist(); showToast('已依時間排序'); };
+  });
+  main.querySelectorAll('[data-action="toggle-hide-done"]').forEach((btn) => {
+    btn.onclick = () => {
+      ui.hideDoneSpots = !ui.hideDoneSpots;
+      try { localStorage.setItem(HIDE_DONE_KEY, ui.hideDoneSpots ? '1' : '0'); } catch (_) {}
+      render();
+    };
   });
   main.querySelectorAll('[data-action="toggle-add-form"]').forEach((btn) => {
     btn.onclick = () => { ui.showAddForm = !ui.showAddForm; if (!ui.showAddForm) ui.pendingSpotPhotos = []; render(); };

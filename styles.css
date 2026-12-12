@@ -133,6 +133,19 @@ body.modal-open {
   will-change: transform;
 }
 
+#modalContent > .ios-sheet-handle + div {
+  position: sticky;
+  top: -12px;
+  z-index: 10;
+  background-color: var(--t-glass-top);
+  backdrop-filter: saturate(180%) blur(16px);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  margin-left: -1rem;
+  margin-right: -1rem;
+  padding: 0.5rem 1rem 0.65rem 1rem;
+  border-bottom: 1px solid var(--t-sep);
+}
+
 button, a, input, select {
   touch-action: manipulation;
 }
