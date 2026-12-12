@@ -4,6 +4,8 @@ import { normalizeWorkspaceState } from './data.js';
 const STORAGE_KEY = 'tabinote_trip_state_v1';
 const CLOUD_CFG_KEY = 'tabinote_cloud_cfg_v2';
 const CLOUD_PROFILES_KEY = 'tabinote_cloud_profiles_v1';
+const PROFILE_WORKSPACES_KEY = 'tabinote_profile_workspaces_v1';
+const AUTO_SNAPSHOTS_KEY = 'tabinote_auto_snapshots_v1';
 const LEGACY_CLOUD_CFG_KEY = 'tabinote_cloud_cfg_v1';
 
 function sanitizeCloudUrl(raw) {
@@ -150,6 +152,10 @@ export class CollabEngine {
     state.updatedAt = Date.now();
     this.lastPushedUpdatedAt = state.updatedAt;
     const saved = this.saveLocalOnly(state);
+    if (this.cloudCfg?.id) {
+      this.saveProfileWorkspace(this.cloudCfg.id, state);
+    }
+    this.maybeCreateDailySnapshot(state);
     if (this.channel) {
       this.channel.postMessage({ type: 'STATE_SYNC', payload: state });
     }
@@ -157,6 +163,84 @@ export class CollabEngine {
       this.pushToCloud(state).catch(() => {});
     }
     return saved;
+  }
+
+  // --- Per-Profile Local Workspace Isolation & Auto Time-Machine Snapshots ---
+  loadProfileWorkspacesMap() {
+    try { return JSON.parse(localStorage.getItem(PROFILE_WORKSPACES_KEY) || '{}') || {}; } catch (_) { return {}; }
+  }
+
+  saveProfileWorkspace(profileId, state) {
+    if (!profileId || !state) return;
+    try {
+      const map = this.loadProfileWorkspacesMap();
+      map[profileId] = state;
+      localStorage.setItem(PROFILE_WORKSPACES_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  loadProfileWorkspace(profileId) {
+    if (!profileId) return null;
+    const map = this.loadProfileWorkspacesMap();
+    if (!map[profileId]) return null;
+    try { return normalizeWorkspaceState(map[profileId]); } catch (_) { return null; }
+  }
+
+  getAutoSnapshots() {
+    try {
+      const list = JSON.parse(localStorage.getItem(AUTO_SNAPSHOTS_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  createAutoSnapshot(reason, state, { minIntervalMs = 0 } = {}) {
+    if (!state) return false;
+    const list = this.getAutoSnapshots();
+    if (minIntervalMs > 0 && list[0] && Date.now() - list[0].createdAt < minIntervalMs) {
+      return false;
+    }
+    // Strip heavy base64 images inside automatic snapshots so 6 snapshots fit comfortably in localStorage
+    const compact = JSON.parse(JSON.stringify(state));
+    (compact.trips || []).forEach((t) => {
+      (t.days || []).forEach((d) => {
+        (d.items || []).forEach((it) => { if (Array.isArray(it.photos)) it.photos = []; });
+      });
+      (t.tickets || []).forEach((tk) => { if (tk.image) tk.image = ''; });
+    });
+    const activeTrip = (compact.trips || []).find((t) => t.id === compact.activeTripId) || compact.trips?.[0];
+    const entry = {
+      id: `snap-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      reason: String(reason || '自動備份'),
+      createdAt: Date.now(),
+      tripCount: (compact.trips || []).length,
+      activeTitle: activeTrip?.tripTitle || '未命名旅程',
+      cloudName: this.cloudCfg?.name || '本機',
+      state: compact
+    };
+    const next = [entry, ...list].slice(0, 6);
+    try {
+      localStorage.setItem(AUTO_SNAPSHOTS_KEY, JSON.stringify(next));
+      return true;
+    } catch (_) {
+      try {
+        localStorage.setItem(AUTO_SNAPSHOTS_KEY, JSON.stringify(next.slice(0, 3)));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+  }
+
+  maybeCreateDailySnapshot(state) {
+    // Save at most once every 12 hours automatically during edits
+    this.createAutoSnapshot('定時自動備份', state, { minIntervalMs: 12 * 60 * 60 * 1000 });
+  }
+
+  deleteAutoSnapshot(id) {
+    const next = this.getAutoSnapshots().filter((s) => s.id !== id);
+    try { localStorage.setItem(AUTO_SNAPSHOTS_KEY, JSON.stringify(next)); } catch (_) {}
   }
 
   createShareUrl(state) {

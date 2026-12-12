@@ -16,9 +16,20 @@ import { icon } from './icons.js';
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
-const APP_VERSION = 'v30';
+const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
+const APP_VERSION = 'v31';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v31',
+    date: '2026-12-12',
+    title: '自動時光機備份與切換雲端防互蓋',
+    items: [
+      '新增「自動備份快照（時光機）」，每次編輯（每 12 小時）、切換雲端或覆蓋匯入前都會自動存檔，可在「共同編輯」一鍵還原。',
+      '每組雲端設定檔現在各自保存獨立的本機暫存，切到新的空雲端房號時可選擇從空白新旅程開始，不再誤把上一組行程蓋過去。',
+      '「旅程」分頁新增定期檔案備份提醒（超過 3 天未匯出時提示）。'
+    ]
+  },
   {
     version: 'v30',
     date: '2026-12-12',
@@ -794,11 +805,19 @@ function renderTrips() {
       </div>
       ${(() => {
         const st = getLocalStorageUsageInfo();
+        const lastExp = Number(localStorage.getItem(LAST_EXPORT_KEY) || 0);
+        const needBackupTip = !lastExp || (Date.now() - lastExp > 3 * 24 * 60 * 60 * 1000);
         return `
           <div class="flex items-center justify-between pt-2 border-t border-[var(--t-sep)] text-[11px] text-[var(--t-muted)]">
             <span>本機空間：${st.mb} MB / 5 MB（${st.pct}%）</span>
             <button id="clearTempCacheBtn" type="button" class="font-bold text-[var(--t-primary)]">清除暫存 (${st.cacheKb} KB)</button>
-          </div>`;
+          </div>
+          ${needBackupTip ? `
+            <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] text-xs font-bold">
+              <span>建議定期匯出備份檔存到 iCloud</span>
+              <button id="quickExportJsonBtn" type="button" class="shrink-0 px-2.5 py-1 rounded-lg bg-[var(--t-primary)] text-white text-[11px] font-extrabold">立即備份</button>
+            </div>
+          ` : ''}`;
       })()}
     </section>
   `;
@@ -2078,6 +2097,32 @@ function openCollabModal() {
         </div>
       ` : ''}
     </form>
+
+    <section class="ios-card p-4 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">4. 自動備份紀錄（時光機還原）</span>
+        <button id="manualSnapshotBtn" type="button" class="text-xs font-extrabold text-[var(--t-primary)]">＋ 立即存快照</button>
+      </div>
+      <p class="text-[11px] text-[var(--t-muted)]">系統會在每日編輯、切換雲端或覆蓋匯入前自動備份（保留最近 6 筆，不含照片以節省空間）。</p>
+      ${(() => {
+        const snaps = collab.getAutoSnapshots();
+        if (snaps.length === 0) return `<div class="text-xs text-[var(--t-muted)] py-2">尚無自動備份紀錄。</div>`;
+        return `
+          <div class="space-y-1.5">
+            ${snaps.map((sn) => {
+              const t = new Date(sn.createdAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+              return `
+                <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--t-bg)]">
+                  <div class="min-w-0">
+                    <div class="text-xs font-extrabold text-[var(--t-ink)] truncate">${esc(sn.reason)} · ${esc(sn.activeTitle)}</div>
+                    <div class="text-[11px] text-[var(--t-muted)]">${esc(t)} · ${esc(sn.cloudName)}（${sn.tripCount} 趟）</div>
+                  </div>
+                  <button type="button" data-action="restore-snapshot" data-id="${esc(sn.id)}" class="shrink-0 px-3 py-1.5 rounded-xl kyoto-btn-primary text-xs font-extrabold">還原</button>
+                </div>`;
+            }).join('')}
+          </div>`;
+      })()}
+    </section>
   `;
 
   modal.classList.remove('hidden');
@@ -2129,14 +2174,19 @@ function openCollabModal() {
   document.getElementById('exportJsonBtn').onclick = () => {
     const blob = new Blob([collab.exportJsonString(workspace)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'tabinote-trips-backup.json'; a.click();
+    try { localStorage.setItem(LAST_EXPORT_KEY, String(Date.now())); } catch (_) {}
+    render();
     showToast('已下載備份檔');
   };
   document.getElementById('importJsonInput').onchange = (e) => {
     const file = e.target.files?.[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try { workspace = collab.importJsonString(reader.result); clampSelectedDay(); modal.classList.add('hidden'); render(); ensureWeatherForSelectedDay(); showToast('已成功匯入行程'); }
-      catch (err) { showToast(err.message || '匯入失敗'); }
+      try {
+        collab.createAutoSnapshot('匯入備份檔前自動備份', workspace);
+        workspace = collab.importJsonString(reader.result);
+        clampSelectedDay(); modal.classList.add('hidden'); render(); ensureWeatherForSelectedDay(); showToast('已成功匯入行程');
+      } catch (err) { showToast(err.message || '匯入失敗'); }
     };
     reader.readAsText(file);
   };
@@ -2166,7 +2216,7 @@ function openCollabModal() {
     };
   }
 
-  async function connectAndSyncActiveCloud(submitBtn = null) {
+  async function connectAndSyncActiveCloud(submitBtn = null, { isSwitch = false } = {}) {
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '連線檢查中...'; }
     const check = await collab.pullFromCloud(0, { force: true });
     if (!check.ok) {
@@ -2187,6 +2237,7 @@ function openCollabModal() {
         confirm('這個雲端房號裡已經有行程資料！\n\n按「確定」→ 下載雲端行程（推薦，避免覆蓋旅伴資料）\n按「取消」→ 用本機行程覆蓋雲端');
 
       if (shouldUseCloud) {
+        collab.createAutoSnapshot('載入雲端行程前備份', workspace);
         workspace = check.data.state;
         const nextTrip = getActiveTrip();
         if (nextTrip) {
@@ -2196,6 +2247,7 @@ function openCollabModal() {
           collab.updateActiveProfileCompanions(nextTrip.members, nextTrip.currentUser);
         }
         collab.saveLocalOnly(workspace);
+        if (collab.cloudCfg?.id) collab.saveProfileWorkspace(collab.cloudCfg.id, workspace);
         clampSelectedDay();
         collab.startCloudSync(() => workspace.updatedAt);
         render();
@@ -2203,6 +2255,13 @@ function openCollabModal() {
         openCollabModal();
         showToast(`已切換「${collab.cloudCfg.name}」並載入雲端行程`);
         return;
+      }
+    } else if (isSwitch && (workspace.updatedAt || 0) > 0) {
+      // Switching to a brand-new empty cloud room: prevent silently copying the previous group's trips!
+      const startFresh = confirm(`「${collab.cloudCfg.name}」雲端目前是空的！\n\n按「確定」→ 建立空白新旅程（不帶入上一組行程，推薦）\n按「取消」→ 沿用畫面目前的行程上傳到這組雲端`);
+      if (startFresh) {
+        workspace = createInitialWorkspaceState();
+        workspace.updatedAt = Date.now();
       }
     }
 
@@ -2220,6 +2279,7 @@ function openCollabModal() {
     workspace.updatedAt = Date.now();
     const pushed = await collab.pushToCloud(workspace);
     collab.saveLocalOnly(workspace);
+    if (collab.cloudCfg?.id) collab.saveProfileWorkspace(collab.cloudCfg.id, workspace);
     collab.startCloudSync(() => workspace.updatedAt);
     render();
     openCollabModal();
@@ -2228,8 +2288,20 @@ function openCollabModal() {
 
   box.querySelectorAll('[data-action="switch-cloud-profile"]').forEach((btn) => {
     btn.onclick = async () => {
-      const switched = collab.switchCloudProfile(btn.dataset.id);
+      const targetId = btn.dataset.id;
+      if (targetId === collab.cloudCfg?.id) { showToast('目前已在這組雲端設定'); return; }
+      collab.createAutoSnapshot('切換雲端群組前備份', workspace);
+      if (collab.cloudCfg?.id) {
+        collab.saveProfileWorkspace(collab.cloudCfg.id, workspace);
+        if (collab.isCloudEnabled()) await collab.pushToCloud(workspace).catch(() => {});
+      }
+      const switched = collab.switchCloudProfile(targetId);
       if (!switched) return;
+      const savedLocal = collab.loadProfileWorkspace(switched.id);
+      if (savedLocal) {
+        workspace = savedLocal;
+        collab.saveLocalOnly(workspace);
+      }
       const curTrip = getActiveTrip();
       if (curTrip && Array.isArray(switched.members) && switched.members.length > 0) {
         curTrip.members = switched.members.slice();
@@ -2237,9 +2309,9 @@ function openCollabModal() {
           ? switched.currentUser
           : curTrip.members[0];
         collab.saveLocalOnly(workspace);
-        render();
       }
-      await connectAndSyncActiveCloud(null);
+      render();
+      await connectAndSyncActiveCloud(null, { isSwitch: !savedLocal });
     };
   });
 
@@ -2316,13 +2388,36 @@ function openCollabModal() {
   const disconnectCloudBtn = document.getElementById('disconnectCloudBtn');
   if (disconnectCloudBtn) {
     disconnectCloudBtn.onclick = () => {
-      if (!confirm('中斷後只會存在這支手機，不再自動同步。確定嗎？')) return;
+      if (!confirm('暫停後只會存在這支手機，不再自動同步。確定嗎？')) return;
       collab.disconnectCloud();
       render();
       openCollabModal();
-      showToast('已中斷雲端同步');
+      showToast('已暫停雲端同步');
     };
   }
+  const manualSnapshotBtn = document.getElementById('manualSnapshotBtn');
+  if (manualSnapshotBtn) {
+    manualSnapshotBtn.onclick = () => {
+      collab.createAutoSnapshot('手動備份快照', workspace);
+      openCollabModal();
+      showToast('已建立時光機快照');
+    };
+  }
+  box.querySelectorAll('[data-action="restore-snapshot"]').forEach((btn) => {
+    btn.onclick = () => {
+      const snap = collab.getAutoSnapshots().find((s) => s.id === btn.dataset.id);
+      if (!snap?.state) return;
+      if (!confirm(`確定要還原到「${snap.reason}（${snap.activeTitle}）」嗎？\n目前這支手機上的行程會先被替換。`)) return;
+      collab.createAutoSnapshot('還原快照前備份', workspace);
+      workspace = JSON.parse(JSON.stringify(snap.state));
+      collab.broadcastAndPersist(workspace);
+      clampSelectedDay();
+      modal.classList.add('hidden');
+      render();
+      ensureWeatherForSelectedDay();
+      showToast('已還原自動備份');
+    };
+  });
 }
 
 let selectedPhraseCategory = '全部';
@@ -2984,6 +3079,7 @@ function openCsvImportChoiceModal(parsedEntries, skippedCount) {
   const applyImport = (mode) => {
     const backupDays = JSON.parse(JSON.stringify(trip.days));
     if (mode === 'overwrite') {
+      collab.createAutoSnapshot('CSV 覆蓋匯入前備份', workspace);
       trip.days.forEach((d) => { d.items = []; });
     }
     parsedEntries.forEach(({ dayIdx, item }) => {
@@ -3353,6 +3449,16 @@ function bindDynamicEvents() {
       ui.nearbyPlacesByKey = {};
       render();
       showToast('已清除暫存快取（行程資料不受影響）');
+    };
+  }
+  const quickExportBtn = document.getElementById('quickExportJsonBtn');
+  if (quickExportBtn) {
+    quickExportBtn.onclick = () => {
+      const blob = new Blob([collab.exportJsonString(workspace)], { type: 'application/json' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'tabinote-trips-backup.json'; a.click();
+      try { localStorage.setItem(LAST_EXPORT_KEY, String(Date.now())); } catch (_) {}
+      render();
+      showToast('已下載完整備份檔');
     };
   }
   const editTripForm = document.getElementById('editCurrentTripForm');
