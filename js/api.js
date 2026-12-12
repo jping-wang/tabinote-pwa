@@ -159,7 +159,7 @@ export async function fetchCityWeather(cityKey, customCities = {}, countryCode =
     }
 
     cache[cacheId] = { fetchedAt: Date.now(), data };
-    savePrunedCache(WEATHER_CACHE_KEY, cache, 30 * 60 * 1000, 24);
+    savePrunedCache(WEATHER_CACHE_KEY, cache, 6 * 60 * 60 * 1000, 48);
     return data;
   } catch (_) {
     if (cached?.data) return { ...cached.data, live: false };

@@ -17,9 +17,19 @@ const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
-const APP_VERSION = 'v32';
+const APP_VERSION = 'v33';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v33',
+    date: '2026-12-12',
+    title: '分帳明細強化與一鍵離線預載天氣',
+    items: [
+      '記帳明細顯示分攤對象（幾人平分／人名），並新增「付款人」與「分類」篩選。',
+      '「旅伴分帳結算」新增「複製結算」按鈕，一鍵複製結算摘要貼到 LINE 群組。',
+      '「旅程」分頁新增「預載整趟天氣」，出門前先快取全行程各城市天氣，離線也能查看。'
+    ]
+  },
   {
     version: 'v32',
     date: '2026-12-12',
@@ -186,6 +196,8 @@ const ui = {
   shopScope: localStorage.getItem('tabinote_shop_scope_v1') || 'shared', // 'shared' | 'private'
   showAddExpense: false,
   showConverter: false,
+  expenseFilterMember: '全部',
+  expenseFilterCat: '全部',
   tripFormMode: null, // null | 'edit' | 'create'
   priceKeyword: '',
   nearbyFilter: '全部',
@@ -806,6 +818,9 @@ function renderTrips() {
         </label>
         <button type="button" data-action="download-itinerary-csv-template" class="inline-flex items-center justify-center gap-1 py-2.5 px-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)] text-xs font-bold">${icon('checklist', 14)}<span>CSV 範本</span></button>
       </div>
+      <button id="preloadTripWeatherBtn" type="button" class="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-primary)] text-xs font-extrabold">
+        ${icon('sun', 15)}<span>預載整趟 ${activeTrip.days.length} 天天氣（離線可用）</span>
+      </button>
       <div class="flex items-center justify-between pt-2.5 border-t border-[var(--t-sep)]">
         <span class="text-xs font-semibold text-[var(--t-muted)]">版本 ${APP_VERSION} · 自動同步 GitHub</span>
         <div class="flex items-center gap-3">
@@ -1338,7 +1353,10 @@ function renderExpenses() {
 
       ${transfers.length > 0 ? `
         <div class="pt-2.5 border-t border-[var(--t-sep)] space-y-1.5">
-          <div class="text-xs font-extrabold text-[var(--t-muted)]">旅伴分帳結算</div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-extrabold text-[var(--t-muted)]">旅伴分帳結算</span>
+            <button type="button" data-action="copy-settlements" class="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">${icon('copy', 12)}<span>複製結算</span></button>
+          </div>
           ${transfers.map((t) => `
             <div class="flex justify-between items-center text-xs font-bold bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] px-3 py-2 rounded-xl">
               <span>${esc(t.from)} ➜ ${esc(t.to)}</span>
@@ -1418,32 +1436,60 @@ function renderExpenses() {
 
     <!-- Expense History -->
     <div class="space-y-2">
-      <div class="flex items-center justify-between px-0.5">
-        <span class="text-sm font-extrabold text-[var(--t-ink)]">消費明細（${trip.expenses.length}）</span>
-        ${trip.expenses.length > 0 ? `<button type="button" data-action="export-expenses-csv" class="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">${icon('download', 13)}<span>匯出 Excel</span></button>` : ''}
-      </div>
-      ${trip.expenses.length === 0 ? `<div class="ios-card p-6 text-center text-sm text-[var(--t-muted)]">尚無花費紀錄。</div>` : ''}
-      ${trip.expenses.slice().reverse().map((e) => `
-        <div class="ios-card p-3.5 flex items-center justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(e.title)}</div>
-            <div class="text-xs text-[var(--t-muted)] mt-0.5">${esc(e.date)} · ${esc(e.category)} · ${esc(e.paidBy || '我')}先付</div>
+      ${(() => {
+        const filteredExpenses = trip.expenses.slice().reverse().filter((e) => {
+          const memberOk = ui.expenseFilterMember === '全部' || e.paidBy === ui.expenseFilterMember || (Array.isArray(e.splitBetween) && e.splitBetween.includes(ui.expenseFilterMember));
+          const catOk = ui.expenseFilterCat === '全部' || e.category === ui.expenseFilterCat;
+          return memberOk && catOk;
+        });
+        const expCats = ['全部', '美食', '交通', '購物', '住宿', '門票', '伴手禮'];
+        return `
+          <div class="flex items-center justify-between px-0.5">
+            <span class="text-sm font-extrabold text-[var(--t-ink)]">消費明細（${filteredExpenses.length}/${trip.expenses.length}）</span>
+            ${trip.expenses.length > 0 ? `<button type="button" data-action="export-expenses-csv" class="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">${icon('download', 13)}<span>匯出 Excel</span></button>` : ''}
           </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <div class="text-right font-mono">
-              ${e.inputCurrency === 'TWD' ? `
-                <div class="text-sm font-extrabold text-[var(--t-primary)]">台幣 $${fmt(getExpenseTwd(e))}</div>
-                <div class="text-[11px] text-[var(--t-muted)]">≈ ${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
-              ` : `
-                <div class="text-sm font-extrabold text-[var(--t-ink)]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
-                <div class="text-[11px] text-[var(--t-muted)]">$${fmt(getExpenseTwd(e))}</div>
-              `}
+          ${trip.expenses.length > 0 ? `
+            <div class="grid grid-cols-2 gap-2">
+              <select id="expFilterMemberSel" class="px-2.5 py-2 ios-input text-xs font-bold">
+                <option value="全部" ${ui.expenseFilterMember === '全部' ? 'selected' : ''}>全部成員</option>
+                ${trip.members.map((m) => `<option value="${esc(m)}" ${ui.expenseFilterMember === m ? 'selected' : ''}>相關：${esc(m)}</option>`).join('')}
+              </select>
+              <select id="expFilterCatSel" class="px-2.5 py-2 ios-input text-xs font-bold">
+                ${expCats.map((c) => `<option value="${c}" ${ui.expenseFilterCat === c ? 'selected' : ''}>${c === '全部' ? '全部分類' : c}</option>`).join('')}
+              </select>
             </div>
-            <button data-action="edit-item" data-type="expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)]">${icon('edit', 14)}</button>
-            <button data-action="delete-expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
-          </div>
-        </div>
-      `).join('')}
+          ` : ''}
+          ${filteredExpenses.length === 0 ? `<div class="ios-card p-6 text-center text-sm text-[var(--t-muted)]">${trip.expenses.length === 0 ? '尚無花費紀錄。' : '此篩選條件下無花費紀錄。'}</div>` : ''}
+          ${filteredExpenses.map((e) => {
+            const splitList = Array.isArray(e.splitBetween) && e.splitBetween.length > 0 ? e.splitBetween : [e.paidBy || '我'];
+            const splitDesc = splitList.length === 1 && splitList[0] === (e.paidBy || '我')
+              ? '獨付'
+              : splitList.length === trip.members.length && trip.members.length > 1
+                ? `全體 ${splitList.length} 人平分`
+                : `${splitList.length} 人平分（${splitList.join('、')}）`;
+            return `
+              <div class="ios-card p-3.5 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(e.title)}</div>
+                  <div class="text-xs text-[var(--t-muted)] mt-0.5">${esc(e.date)} · ${esc(e.category)} · ${esc(e.paidBy || '我')}先付</div>
+                  <div class="text-[11px] font-semibold text-[var(--t-tint-text)] mt-0.5 truncate">${esc(splitDesc)}</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <div class="text-right font-mono">
+                    ${e.inputCurrency === 'TWD' ? `
+                      <div class="text-sm font-extrabold text-[var(--t-primary)]">台幣 $${fmt(getExpenseTwd(e))}</div>
+                      <div class="text-[11px] text-[var(--t-muted)]">≈ ${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
+                    ` : `
+                      <div class="text-sm font-extrabold text-[var(--t-ink)]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
+                      <div class="text-[11px] text-[var(--t-muted)]">$${fmt(getExpenseTwd(e))}</div>
+                    `}
+                  </div>
+                  <button data-action="edit-item" data-type="expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)]">${icon('edit', 14)}</button>
+                  <button data-action="delete-expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
+                </div>
+              </div>`;
+          }).join('')}`;
+      })()}
     </div>
   `;
 }
@@ -3502,6 +3548,38 @@ function bindDynamicEvents() {
       persist(); ensureWeatherForSelectedDay(); showToast(`已建立「${created.tripTitle}」`);
     };
   }
+  const preloadWeatherBtn = document.getElementById('preloadTripWeatherBtn');
+  if (preloadWeatherBtn) {
+    preloadWeatherBtn.onclick = async () => {
+      const tasks = [];
+      const seen = new Set();
+      const fallbackCity = Object.keys(profile.cities)[0] || 'tokyo';
+      trip.days.forEach((d) => {
+        const keys = d.cities && d.cities.length > 0 ? d.cities : [fallbackCity];
+        keys.forEach((ck) => {
+          const cacheKey = `${profile.code}_${ck}_${d.isoDate || 'today'}`;
+          if (!seen.has(cacheKey)) {
+            seen.add(cacheKey);
+            tasks.push({ ck, isoDate: d.isoDate, cacheKey });
+          }
+        });
+      });
+      if (tasks.length === 0) return;
+      preloadWeatherBtn.disabled = true;
+      let done = 0;
+      const batchSize = 4;
+      for (let i = 0; i < tasks.length; i += batchSize) {
+        const batch = tasks.slice(i, i + batchSize);
+        await Promise.all(batch.map(async (t) => {
+          ui.weatherByCity[t.cacheKey] = await fetchCityWeather(t.ck, workspace.customCities, profile.code, t.isoDate);
+          done++;
+        }));
+        preloadWeatherBtn.textContent = `預載天氣中 (${done}/${tasks.length})...`;
+      }
+      render();
+      showToast(`已預載 ${tasks.length} 筆天氣，離線也能查看`);
+    };
+  }
   const checkUpdateBtn = document.getElementById('checkAppUpdateBtn');
   if (checkUpdateBtn) {
     checkUpdateBtn.onclick = async () => {
@@ -3685,6 +3763,27 @@ function bindDynamicEvents() {
   });
 
   // Expense handlers
+  main.querySelectorAll('[data-action="copy-settlements"]').forEach((btn) => {
+    btn.onclick = async () => {
+      const { transfers } = calculateSplitSettlements(trip.expenses, trip.members);
+      if (transfers.length === 0) return;
+      const totalAmt = trip.expenses.reduce((s, e) => s + (Number(e.amountJpy) || 0), 0);
+      const totalTwd = trip.expenses.reduce((s, e) => s + getExpenseTwd(e), 0);
+      const lines = [
+        `${profile.flag} ${trip.tripTitle}｜分帳結算`,
+        `累計花費：${cur.symbol}${fmt(totalAmt)}（台幣 $${fmt(totalTwd)}）`,
+        '------------------------',
+        ...transfers.map((t) => `• ${t.from} ➜ ${t.to}：${cur.symbol}${fmt(t.amountJpy)}（台幣 $${fmt(toTwd(t.amountJpy))}）`)
+      ];
+      const text = lines.join('\n');
+      try { await navigator.clipboard.writeText(text); showToast('已複製分帳結算，可貼到 LINE'); }
+      catch (_) { prompt('請複製分帳結算：', text); }
+    };
+  });
+  const expFilterMemberSel = document.getElementById('expFilterMemberSel');
+  if (expFilterMemberSel) expFilterMemberSel.onchange = () => { ui.expenseFilterMember = expFilterMemberSel.value; render(); };
+  const expFilterCatSel = document.getElementById('expFilterCatSel');
+  if (expFilterCatSel) expFilterCatSel.onchange = () => { ui.expenseFilterCat = expFilterCatSel.value; render(); };
   main.querySelectorAll('[data-action="toggle-add-expense"]').forEach((btn) => { btn.onclick = () => { ui.showAddExpense = !ui.showAddExpense; if (ui.showAddExpense) ui.showConverter = false; render(); }; });
   main.querySelectorAll('[data-action="toggle-converter"]').forEach((btn) => { btn.onclick = () => { ui.showConverter = !ui.showConverter; if (ui.showConverter) ui.showAddExpense = false; render(); }; });
   const refreshRateBtn = main.querySelector('[data-action="refresh-rate"]');
