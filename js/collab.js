@@ -78,6 +78,7 @@ export class CollabEngine {
 
   loadState() {
     let joinedCloudInvite = false;
+    let inviteGoogleKey = '';
 
     // 1. One-click family cloud invite link (#cloud=...)
     if (window.location.hash.startsWith('#cloud=')) {
@@ -94,6 +95,10 @@ export class CollabEngine {
             roomId: cfg.r
           });
           joinedCloudInvite = true;
+          if (cfg.g) {
+            inviteGoogleKey = String(cfg.g).trim();
+            try { localStorage.setItem('tabinote_google_places_key_v1', inviteGoogleKey); } catch (_) {}
+          }
         }
         history.replaceState(null, '', window.location.pathname + window.location.search);
       } catch (e) {
@@ -108,7 +113,7 @@ export class CollabEngine {
         const parsed = normalizeWorkspaceState(JSON.parse(decodeBase64Utf8(encoded)));
         this.saveLocalOnly(parsed);
         history.replaceState(null, '', window.location.pathname + window.location.search);
-        return { state: parsed, importedFromLink: true, joinedCloudInvite, isFreshLocal: false };
+        return { state: parsed, importedFromLink: true, joinedCloudInvite, inviteGoogleKey, isFreshLocal: false };
       } catch (e) {
         console.warn('Invalid sync link:', e);
       }
@@ -120,7 +125,7 @@ export class CollabEngine {
       if (raw) {
         const parsed = normalizeWorkspaceState(JSON.parse(raw));
         this.saveLocalOnly(parsed);
-        return { state: parsed, importedFromLink: false, joinedCloudInvite, isFreshLocal: false };
+        return { state: parsed, importedFromLink: false, joinedCloudInvite, inviteGoogleKey, isFreshLocal: false };
       }
     } catch (_) {}
 
@@ -128,7 +133,7 @@ export class CollabEngine {
     const initial = this.initialFactory();
     initial.updatedAt = 0;
     this.saveLocalOnly(initial);
-    return { state: initial, importedFromLink: false, joinedCloudInvite, isFreshLocal: true };
+    return { state: initial, importedFromLink: false, joinedCloudInvite, inviteGoogleKey, isFreshLocal: true };
   }
 
   saveLocalOnly(state) {
@@ -180,7 +185,7 @@ export class CollabEngine {
     };
   }
 
-  createCloudInviteUrl() {
+  createCloudInviteUrl(extra = {}) {
     if (!this.isCloudEnabled()) return '';
     const payload = {
       p: this.cloudCfg.provider || 'firebase',
@@ -190,6 +195,9 @@ export class CollabEngine {
     };
     if (payload.p === 'supabase' && this.cloudCfg.anonKey) {
       payload.k = this.cloudCfg.anonKey;
+    }
+    if (extra.googleKey) {
+      payload.g = String(extra.googleKey).trim();
     }
     const b64 = encodeBase64Utf8(JSON.stringify(payload));
     return `${window.location.origin}${window.location.pathname}#cloud=${b64}`;

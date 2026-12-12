@@ -3,6 +3,20 @@ import { getCountryProfile } from './countries.js';
 
 const WEATHER_CACHE_KEY = 'tabinote_weather_cache_v4';
 
+function savePrunedCache(storageKey, cacheObj, maxAgeMs, maxEntries = 20) {
+  const now = Date.now();
+  const entries = Object.entries(cacheObj || {})
+    .filter(([, v]) => v && typeof v.fetchedAt === 'number' && now - v.fetchedAt <= maxAgeMs)
+    .sort((a, b) => b[1].fetchedAt - a[1].fetchedAt)
+    .slice(0, maxEntries);
+  const pruned = Object.fromEntries(entries);
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(pruned));
+  } catch (_) {
+    try { localStorage.removeItem(storageKey); } catch (_) {}
+  }
+}
+
 function shiftIsoYearBack(isoDate, yearsBack = 1) {
   const [y, m, d] = String(isoDate).split('-').map(Number);
   if (!y || !m || !d) return isoDate;
@@ -145,7 +159,7 @@ export async function fetchCityWeather(cityKey, customCities = {}, countryCode =
     }
 
     cache[cacheId] = { fetchedAt: Date.now(), data };
-    localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(cache));
+    savePrunedCache(WEATHER_CACHE_KEY, cache, 30 * 60 * 1000, 24);
     return data;
   } catch (_) {
     if (cached?.data) return { ...cached.data, live: false };
@@ -316,7 +330,7 @@ export async function fetchNearbyPlaces(lat, lng) {
         .slice(0, 30);
 
       cache[cacheId] = { fetchedAt: Date.now(), items };
-      localStorage.setItem(NEARBY_CACHE_KEY, JSON.stringify(cache));
+      savePrunedCache(NEARBY_CACHE_KEY, cache, 30 * 60 * 1000, 12);
       return items;
     } catch (_) {}
   }
@@ -421,7 +435,7 @@ export async function fetchGoogleNearbyPlaces(lat, lng, apiKey, category = '全�
       .sort((a, b) => a.distM - b.distM);
 
     cache[cacheId] = { fetchedAt: Date.now(), items };
-    localStorage.setItem(GPLACES_CACHE_KEY, JSON.stringify(cache));
+    savePrunedCache(GPLACES_CACHE_KEY, cache, 20 * 60 * 1000, 16);
     return { ok: true, items };
   } catch (err) {
     return { ok: false, error: err?.message || 'Google Places 連線失敗', items: cached?.items || [] };

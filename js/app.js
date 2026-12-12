@@ -16,9 +16,20 @@ import { icon } from './icons.js';
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
 const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
-const APP_VERSION = 'v29';
+const APP_VERSION = 'v30';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v30',
+    date: '2026-12-12',
+    title: '出發前穩定度與實用細節強化',
+    items: [
+      '刪除旅程新增確認提示與 5 秒「復原」按鈕，防止誤刪整趟行程。',
+      '「編輯景點」的地圖連結欄位同樣支援貼上手機 Google Maps 分享文字與短網址。',
+      '天氣與附近店家快取會自動清理過期資料，並在「旅程」頁顯示手機儲存空間用量與一鍵清除暫存。',
+      '標題列顯示出發倒數（或旅程進行第幾天）；雲端邀請連結可勾選一併帶入 Google 店家金鑰。'
+    ]
+  },
   {
     version: 'v29',
     date: '2026-12-09',
@@ -240,6 +251,44 @@ function getDestinationTodayIso() {
 function getTodayDayIndex(trip = getActiveTrip()) {
   const todayIso = getDestinationTodayIso();
   return (trip?.days || []).findIndex((d) => d.isoDate === todayIso);
+}
+
+function getTripStatusText(trip) {
+  if (!trip?.startDate || !trip?.endDate) return '';
+  const todayIso = getDestinationTodayIso();
+  const toMs = (iso) => new Date(`${iso}T00:00:00Z`).getTime();
+  const oneDay = 24 * 60 * 60 * 1000;
+  const todayMs = toMs(todayIso);
+  const startMs = toMs(trip.startDate);
+  const endMs = toMs(trip.endDate);
+  if (isNaN(todayMs) || isNaN(startMs) || isNaN(endMs)) return '';
+  if (todayMs < startMs) {
+    const daysLeft = Math.round((startMs - todayMs) / oneDay);
+    return `還有 ${daysLeft} 天出發`;
+  }
+  if (todayMs <= endMs) {
+    const dayNum = Math.round((todayMs - startMs) / oneDay) + 1;
+    return `旅程第 ${dayNum}/${trip.days.length} 天`;
+  }
+  return '已圓滿結束';
+}
+
+function getLocalStorageUsageInfo() {
+  let totalBytes = 0;
+  let cacheBytes = 0;
+  const cacheKeys = new Set(['tabinote_weather_cache_v4', 'tabinote_weather_cache_v3', 'tabinote_nearby_cache_v1', 'tabinote_gplaces_cache_v1']);
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      const v = localStorage.getItem(k) || '';
+      const bytes = (k.length + v.length) * 2;
+      totalBytes += bytes;
+      if (cacheKeys.has(k)) cacheBytes += bytes;
+    }
+  } catch (_) {}
+  const mb = (totalBytes / (1024 * 1024)).toFixed(2);
+  const pct = Math.min(100, Math.round((totalBytes / (5 * 1024 * 1024)) * 100));
+  return { mb, pct, cacheKb: Math.round(cacheBytes / 1024) };
 }
 
 function selectTodayIfInTrip() {
@@ -743,6 +792,14 @@ function renderTrips() {
           <button id="checkAppUpdateBtn" type="button" class="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">${icon('refresh', 14)}<span>檢查更新</span></button>
         </div>
       </div>
+      ${(() => {
+        const st = getLocalStorageUsageInfo();
+        return `
+          <div class="flex items-center justify-between pt-2 border-t border-[var(--t-sep)] text-[11px] text-[var(--t-muted)]">
+            <span>本機空間：${st.mb} MB / 5 MB（${st.pct}%）</span>
+            <button id="clearTempCacheBtn" type="button" class="font-bold text-[var(--t-primary)]">清除暫存 (${st.cacheKb} KB)</button>
+          </div>`;
+      })()}
     </section>
   `;
 }
@@ -2004,6 +2061,12 @@ function openCollabModal() {
       <button type="submit" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">${collab.isCloudEnabled() ? '儲存並連線此設定' : '連線並啟用雲端同步'}</button>
       ${collab.isCloudEnabled() ? `
         <div class="pt-2 border-t border-[var(--t-sep)] space-y-2">
+          ${ui.googlePlacesKey ? `
+            <label class="flex items-center gap-2 text-xs font-bold text-[var(--t-ink)] cursor-pointer">
+              <input id="inviteIncludeGoogleKey" type="checkbox" checked class="w-4 h-4 accent-[var(--t-primary)]" />
+              <span>邀請連結一併帶入 Google 店家金鑰</span>
+            </label>
+          ` : ''}
           <button id="copyCloudInviteBtn" type="button" class="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">
             ${icon('share', 15)}<span>複製家人雲端邀請連結（貼到 LINE）</span>
           </button>
@@ -2221,7 +2284,8 @@ function openCollabModal() {
   const copyCloudInviteBtn = document.getElementById('copyCloudInviteBtn');
   if (copyCloudInviteBtn) {
     copyCloudInviteBtn.onclick = async () => {
-      const inviteUrl = collab.createCloudInviteUrl();
+      const includeGoogle = document.getElementById('inviteIncludeGoogleKey')?.checked;
+      const inviteUrl = collab.createCloudInviteUrl({ googleKey: includeGoogle ? ui.googlePlacesKey : '' });
       if (!inviteUrl) return;
       try {
         await navigator.clipboard.writeText(inviteUrl);
@@ -2963,16 +3027,26 @@ function openEditItemModal(type, id) {
           <select name="category" class="px-3 py-2 ios-input font-bold text-sm">${['景點', '美食', '購物', '交通', '住宿'].map((c) => `<option ${item.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
         </div>
         <input name="transport" type="text" value="${esc(item.transport || '')}" placeholder="交通方式" class="w-full px-3 py-2 ios-input text-sm" />
-        <input name="mapsUrl" type="url" value="${esc(item.mapsUrl || '')}" placeholder="Google 地圖連結" class="w-full px-3 py-2 ios-input text-sm" />
+        <input id="editSpotMapsUrlInput" name="mapsUrl" type="text" value="${esc(item.mapsUrl || '')}" placeholder="貼上 Google 地圖分享文字或連結" class="w-full px-3 py-2 ios-input text-sm" />
         <input name="note" type="text" value="${esc(item.note || '')}" placeholder="備註" class="w-full px-3 py-2 ios-input text-sm" />
         <button type="submit" class="w-full py-3 rounded-xl kyoto-btn-primary text-sm font-extrabold">儲存修改</button>
       </form>`;
     modal.classList.remove('hidden');
     document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+    const editMapsInput = document.getElementById('editSpotMapsUrlInput');
+    const editTitleInput = document.querySelector('#editRecordForm input[name="title"]');
+    if (editMapsInput && editTitleInput) {
+      editMapsInput.oninput = () => {
+        const parsed = parseGoogleMapsShareInput(editMapsInput.value);
+        if (parsed.url && parsed.url !== editMapsInput.value.trim()) editMapsInput.value = parsed.url;
+        if (parsed.title && !editTitleInput.value.trim()) { editTitleInput.value = parsed.title; showToast(`已帶入「${parsed.title}」`); }
+      };
+    }
     document.getElementById('editRecordForm').onsubmit = (e) => {
       e.preventDefault(); const fd = new FormData(e.target);
+      const parsedMap = parseGoogleMapsShareInput(fd.get('mapsUrl'));
       item.title = (fd.get('title') || '').trim(); item.time = (fd.get('time') || '').trim(); item.category = fd.get('category');
-      item.transport = (fd.get('transport') || '').trim(); item.mapsUrl = (fd.get('mapsUrl') || '').trim(); item.note = (fd.get('note') || '').trim();
+      item.transport = (fd.get('transport') || '').trim(); item.mapsUrl = parsedMap.url; item.note = (fd.get('note') || '').trim();
       modal.classList.add('hidden'); persist(); showToast('已更新景點');
     };
     return;
@@ -3187,8 +3261,9 @@ function render() {
   const trip = getActiveTrip();
   const profile = getActiveProfile();
 
+  const statusText = getTripStatusText(trip);
   document.getElementById('headerTripTitle').textContent = `${profile.flag} ${trip.tripTitle}`;
-  document.getElementById('headerDateRange').textContent = `${formatShortRange(trip.startDate, trip.endDate)}（共 ${trip.days.length} 天）`;
+  document.getElementById('headerDateRange').textContent = `${formatShortRange(trip.startDate, trip.endDate)}（共 ${trip.days.length} 天）${statusText ? ` · ${statusText}` : ''}`;
   const cloudDot = document.getElementById('headerCloudDot');
   if (cloudDot) cloudDot.classList.toggle('hidden', !collab.isCloudEnabled());
   updateHeaderClock();
@@ -3252,11 +3327,34 @@ function bindDynamicEvents() {
   main.querySelectorAll('[data-action="delete-trip"]').forEach((btn) => {
     btn.onclick = () => {
       if (workspace.trips.length <= 1) return;
-      workspace.trips = workspace.trips.filter((t) => t.id !== btn.dataset.id);
-      if (workspace.activeTripId === btn.dataset.id) { workspace.activeTripId = workspace.trips[0].id; ui.selectedDayIdx = 0; }
-      persist(); showToast('已刪除該旅程');
+      const idx = workspace.trips.findIndex((t) => t.id === btn.dataset.id);
+      if (idx < 0) return;
+      const removed = workspace.trips[idx];
+      if (!confirm(`確定要刪除整趟旅程「${removed.tripTitle}」嗎？`)) return;
+      const prevActiveId = workspace.activeTripId;
+      workspace.trips.splice(idx, 1);
+      if (workspace.activeTripId === removed.id) { workspace.activeTripId = workspace.trips[0].id; ui.selectedDayIdx = 0; }
+      persist(); ensureWeatherForSelectedDay();
+      showToast(`已刪除「${removed.tripTitle}」`, () => {
+        workspace.trips.splice(Math.min(idx, workspace.trips.length), 0, removed);
+        workspace.activeTripId = prevActiveId;
+        persist(); ensureWeatherForSelectedDay();
+        showToast(`已復原「${removed.tripTitle}」`);
+      });
     };
   });
+  const clearCacheBtn = document.getElementById('clearTempCacheBtn');
+  if (clearCacheBtn) {
+    clearCacheBtn.onclick = () => {
+      ['tabinote_weather_cache_v4', 'tabinote_weather_cache_v3', 'tabinote_nearby_cache_v1', 'tabinote_gplaces_cache_v1'].forEach((k) => {
+        try { localStorage.removeItem(k); } catch (_) {}
+      });
+      ui.weatherByCity = {};
+      ui.nearbyPlacesByKey = {};
+      render();
+      showToast('已清除暫存快取（行程資料不受影響）');
+    };
+  }
   const editTripForm = document.getElementById('editCurrentTripForm');
   if (editTripForm) {
     editTripForm.onsubmit = (e) => {
@@ -3726,6 +3824,9 @@ selectTodayIfInTrip();
 render();
 ensureWeatherForSelectedDay();
 setInterval(updateHeaderClock, 30000);
+if (loaded.inviteGoogleKey) {
+  ui.googlePlacesKey = loaded.inviteGoogleKey;
+}
 if (loaded.joinedCloudInvite && collab.isCloudEnabled()) {
   collab.syncOnce({ force: true, silent: true }).then((ok) => {
     collab.startCloudSync(() => workspace.updatedAt);
