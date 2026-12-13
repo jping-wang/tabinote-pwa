@@ -18,9 +18,18 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v36';
+const APP_VERSION = 'v37';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v37',
+    date: '2026-12-13',
+    title: '修正 iPhone 主畫面 App 雲端設定與一鍵貼上邀請連結',
+    items: [
+      '「共同編輯」新增「貼上家人邀請連結」欄位，在 iPhone 主畫面 App 內直接貼上 LINE 邀請連結即可自動連線並載入最新行程。',
+      '貼上 Firebase 或 Supabase 網址時會自動辨識並切換對應模式，減少手動選錯導致無法同步的問題。'
+    ]
+  },
   {
     version: 'v36',
     date: '2026-12-12',
@@ -2185,8 +2194,17 @@ function openCollabModal() {
 
       <p class="text-xs text-[var(--t-muted)] leading-relaxed">
         支援 Supabase 與 Firebase；可幫不同旅伴設定好記名稱並隨時切換。
+        <br/><span class="text-[var(--t-accent-text)] font-bold">iPhone 提醒：</span>Safari 與「主畫面 App」資料各自獨立；加到主畫面後，請在主畫面 App 內貼上邀請連結連線一次。
         ${collab.isCloudEnabled() ? `<br/>最後同步：${collab.lastSyncAt ? new Date(collab.lastSyncAt).toLocaleTimeString('zh-TW', { hour12: false }) : '等待連線'}（修改前可先點「下載雲端」）。` : ''}
       </p>
+
+      <div class="p-2.5 rounded-2xl bg-[var(--t-tint)]/60 border border-[var(--t-primary)]/25 space-y-1.5">
+        <div class="text-xs font-extrabold text-[var(--t-tint-text)]">收到家人的 LINE 邀請連結？直接貼在這裡：</div>
+        <div class="flex gap-1.5">
+          <input id="pasteCloudInviteInput" type="text" placeholder="貼上邀請連結 (含 #cloud=...)" class="flex-1 min-w-0 px-2.5 py-2 ios-input text-xs" />
+          <button id="applyCloudInviteBtn" type="button" class="px-3 py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold shrink-0">一鍵連線</button>
+        </div>
+      </div>
 
       <input type="hidden" name="profileId" value="${esc(cfg.id || '')}" />
       <div class="grid grid-cols-3 gap-2">
@@ -2316,12 +2334,56 @@ function openCollabModal() {
   const providerSel = document.getElementById('cloudProviderSelect');
   const anonKeyInput = document.getElementById('cloudAnonKeyInput');
   if (providerSel && anonKeyInput && cloudForm) {
-    providerSel.onchange = () => {
+    const syncProviderUi = () => {
       const isSb = providerSel.value === 'supabase';
       anonKeyInput.classList.toggle('hidden', !isSb);
       cloudForm.url.placeholder = isSb
         ? 'Supabase Project URL (https://...supabase.co)'
-        : 'Firebase 資料庫網址 (https://...firebasedatabase.app)';
+        : 'Firebase Realtime DB 網址 (https://...firebasedatabase.app)';
+    };
+    providerSel.onchange = syncProviderUi;
+    cloudForm.url.addEventListener('input', () => {
+      const u = cloudForm.url.value.trim();
+      if (/firebase(database\.app|io\.com)/i.test(u) && providerSel.value !== 'firebase') {
+        providerSel.value = 'firebase';
+        syncProviderUi();
+      } else if (/supabase\.co/i.test(u) && providerSel.value !== 'supabase') {
+        providerSel.value = 'supabase';
+        syncProviderUi();
+      }
+    });
+  }
+
+  const applyInviteBtn = document.getElementById('applyCloudInviteBtn');
+  const pasteInviteInput = document.getElementById('pasteCloudInviteInput');
+  if (applyInviteBtn && pasteInviteInput) {
+    applyInviteBtn.onclick = async () => {
+      const raw = pasteInviteInput.value.trim();
+      const idx = raw.indexOf('#cloud=');
+      if (idx < 0) {
+        showToast('請貼上完整的家庭邀請連結（需包含 #cloud=）');
+        return;
+      }
+      try {
+        const b64 = raw.slice(idx + 7).split(/\s/)[0];
+        const cfg = JSON.parse(decodeURIComponent(escape(atob(b64))));
+        if (!cfg?.u || !cfg?.r) throw new Error('設定不完整');
+        const provider = cfg.p === 'supabase' ? 'supabase' : 'firebase';
+        collab.saveCloudProfile({
+          name: cfg.n || '家人雲端群組',
+          provider,
+          url: cfg.u,
+          anonKey: cfg.k || '',
+          roomId: cfg.r
+        });
+        if (cfg.g) {
+          ui.googlePlacesKey = String(cfg.g).trim();
+          try { localStorage.setItem(GOOGLE_PLACES_KEY, ui.googlePlacesKey); } catch (_) {}
+        }
+        await connectAndSyncActiveCloud(applyInviteBtn, { isSwitch: false });
+      } catch (_) {
+        showToast('邀請連結格式有誤，請重新複製整串連結');
+      }
     };
   }
 
