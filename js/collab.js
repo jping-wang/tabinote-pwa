@@ -32,6 +32,108 @@ function decodeBase64Utf8(b64) {
   return decodeURIComponent(escape(atob(b64)));
 }
 
+function pruneDeletedIds(deletedMap = {}) {
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const out = {};
+  Object.entries(deletedMap || {}).forEach(([id, ts]) => {
+    const n = Number(ts) || 0;
+    if (n >= cutoff) out[id] = n;
+  });
+  return out;
+}
+
+function mergeById(localArr = [], remoteArr = [], deletedIds = {}, preferLocal = true) {
+  const map = new Map();
+  const addOrMerge = (arr, isLocal) => {
+    (arr || []).forEach((item) => {
+      if (!item || !item.id) return;
+      if (deletedIds[item.id]) return;
+      if (!map.has(item.id)) {
+        map.set(item.id, { item, isLocal });
+        return;
+      }
+      const prev = map.get(item.id);
+      const prevTs = Number(prev.item.updatedAt || 0);
+      const curTs = Number(item.updatedAt || 0);
+      if (curTs > prevTs || (curTs === prevTs && (isLocal ? preferLocal : !preferLocal))) {
+        map.set(item.id, { item, isLocal });
+      }
+    });
+  };
+  // Preserve remote order as base, then append/update local additions
+  addOrMerge(remoteArr, false);
+  addOrMerge(localArr, true);
+  return Array.from(map.values()).map((v) => v.item);
+}
+
+export function mergeWorkspaces(localRaw, remoteRaw) {
+  const local = normalizeWorkspaceState(localRaw);
+  const remote = normalizeWorkspaceState(remoteRaw);
+  const mergedDeleted = pruneDeletedIds({
+    ...(remote.deletedIds || {}),
+    ...(local.deletedIds || {})
+  });
+
+  const tripMap = new Map();
+  (remote.trips || []).forEach((t) => {
+    if (t?.id && !mergedDeleted[t.id]) tripMap.set(t.id, t);
+  });
+  (local.trips || []).forEach((lt) => {
+    if (!lt?.id || mergedDeleted[lt.id]) return;
+    if (!tripMap.has(lt.id)) {
+      tripMap.set(lt.id, lt);
+      return;
+    }
+    const rt = tripMap.get(lt.id);
+    // Merge days by isoDate / dayNumber
+    const dayMap = new Map();
+    const dayKey = (d) => d?.isoDate || `day-${d?.dayNumber || ''}`;
+    (rt.days || []).forEach((d) => dayMap.set(dayKey(d), { ...d, items: (d.items || []).filter((i) => !mergedDeleted[i.id]) }));
+    (lt.days || []).forEach((ld) => {
+      const k = dayKey(ld);
+      if (!dayMap.has(k)) {
+        dayMap.set(k, { ...ld, items: (ld.items || []).filter((i) => !mergedDeleted[i.id]) });
+        return;
+      }
+      const rd = dayMap.get(k);
+      const mergedItems = mergeById(ld.items, rd.items, mergedDeleted, true);
+      const mergedCities = Array.isArray(ld.cities) && ld.cities.length > 0 ? ld.cities : rd.cities;
+      dayMap.set(k, { ...rd, ...ld, cities: mergedCities, items: mergedItems });
+    });
+
+    const memberSet = new Set([...(rt.members || []), ...(lt.members || [])].filter((m) => !mergedDeleted[`member:${m}`]));
+    const members = memberSet.size > 0 ? Array.from(memberSet) : (lt.members || ['我']);
+    const currentUser = members.includes(lt.currentUser) ? lt.currentUser : members[0];
+
+    tripMap.set(lt.id, {
+      ...rt,
+      ...lt,
+      members,
+      currentUser,
+      days: Array.from(dayMap.values()).sort((a, b) => (a.dayNumber || 0) - (b.dayNumber || 0)),
+      shoppingList: mergeById(lt.shoppingList, rt.shoppingList, mergedDeleted, true),
+      expenses: mergeById(lt.expenses, rt.expenses, mergedDeleted, true),
+      tickets: mergeById(lt.tickets, rt.tickets, mergedDeleted, true),
+      hotels: mergeById(lt.hotels, rt.hotels, mergedDeleted, true),
+      packingList: mergeById(lt.packingList, rt.packingList, mergedDeleted, true)
+    });
+  });
+
+  const mergedTrips = Array.from(tripMap.values());
+  const activeTripId = mergedTrips.some((t) => t.id === local.activeTripId)
+    ? local.activeTripId
+    : mergedTrips[0]?.id || local.activeTripId;
+
+  return {
+    version: 2,
+    activeTripId,
+    customCities: { ...(remote.customCities || {}), ...(local.customCities || {}) },
+    trips: mergedTrips,
+    deletedIds: mergedDeleted,
+    updatedAt: Math.max(Date.now(), Number(local.updatedAt || 0) + 1, Number(remote.updatedAt || 0) + 1)
+  };
+}
+
 function normalizeProfile(raw = {}) {
   const url = sanitizeCloudUrl(raw.url);
   const provider = raw.provider === 'supabase' || (/supabase\.co/i.test(url) && raw.provider !== 'firebase')
@@ -63,9 +165,11 @@ export class CollabEngine {
     this.pollTimer = null;
     this.getCurrentTimestamp = () => 0;
     this.lastPushedUpdatedAt = 0;
+    this.lastKnownCloudUpdatedAt = 0;
     this.lastSyncAt = null;
     this.sseConnected = false;
     this.lifecycleBound = false;
+    this._syncInFlight = false;
 
     if (this.channel) {
       this.channel.onmessage = (ev) => {
@@ -148,6 +252,17 @@ export class CollabEngine {
     }
   }
 
+  markDeleted(state, id) {
+    if (!state || !id) return;
+    if (!state.deletedIds || typeof state.deletedIds !== 'object') state.deletedIds = {};
+    state.deletedIds[id] = Date.now();
+  }
+
+  unmarkDeleted(state, id) {
+    if (!state?.deletedIds || !id) return;
+    delete state.deletedIds[id];
+  }
+
   broadcastAndPersist(state) {
     state.updatedAt = Date.now();
     this.lastPushedUpdatedAt = state.updatedAt;
@@ -160,9 +275,35 @@ export class CollabEngine {
       this.channel.postMessage({ type: 'STATE_SYNC', payload: state });
     }
     if (this.isCloudEnabled()) {
-      this.pushToCloud(state).catch(() => {});
+      this.safePushWithMerge(state).catch(() => {});
     }
     return saved;
+  }
+
+  // Pull-before-push smart merge so two people editing simultaneously never wipe each other's changes
+  async safePushWithMerge(localState) {
+    if (!this.isCloudEnabled() || this._syncInFlight) return false;
+    this._syncInFlight = true;
+    try {
+      let stateToPush = localState;
+      const check = await this.pullFromCloud(0, { force: true });
+      if (check.ok && check.exists && check.data) {
+        const remoteTs = Number(check.data.updatedAt || 0);
+        if (remoteTs > this.lastKnownCloudUpdatedAt && remoteTs !== this.lastPushedUpdatedAt) {
+          stateToPush = mergeWorkspaces(localState, check.data.state);
+          this.saveLocalOnly(stateToPush);
+          if (this.cloudCfg?.id) this.saveProfileWorkspace(this.cloudCfg.id, stateToPush);
+          this.onExternalUpdate(stateToPush, '已自動合併旅伴的同時編輯');
+        }
+      }
+      const res = await this.pushToCloud(stateToPush);
+      if (res.ok) {
+        this.lastKnownCloudUpdatedAt = Number(stateToPush.updatedAt || Date.now());
+      }
+      return res.ok;
+    } finally {
+      this._syncInFlight = false;
+    }
   }
 
   // --- Per-Profile Local Workspace Isolation & Auto Time-Machine Snapshots ---
@@ -547,8 +688,20 @@ export class CollabEngine {
     if (parsed.updatedAt === this.lastPushedUpdatedAt) return false;
 
     this.lastSyncAt = Date.now();
+    this.lastKnownCloudUpdatedAt = Math.max(this.lastKnownCloudUpdatedAt, Number(parsed.updatedAt || 0));
+
+    // Merge incoming cloud state with current local state so concurrent local items aren't dropped
+    let nextState = parsed.state;
+    try {
+      const localRaw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (localRaw && Number(localRaw.updatedAt || 0) > 0 && Number(localRaw.updatedAt || 0) !== Number(this.lastKnownCloudUpdatedAt)) {
+        nextState = mergeWorkspaces(localRaw, parsed.state);
+        nextState.updatedAt = Math.max(Number(parsed.updatedAt || 0), Number(localRaw.updatedAt || 0));
+      }
+    } catch (_) {}
+
     // Preserve this device's own currentUser for the active cloud profile, and sync profile's member list
-    const activeTrip = (parsed.state.trips || []).find((t) => t.id === parsed.state.activeTripId) || parsed.state.trips?.[0];
+    const activeTrip = (nextState.trips || []).find((t) => t.id === nextState.activeTripId) || nextState.trips?.[0];
     if (activeTrip && this.isCloudEnabled()) {
       if (this.cloudCfg.currentUser && activeTrip.members?.includes(this.cloudCfg.currentUser)) {
         activeTrip.currentUser = this.cloudCfg.currentUser;
@@ -557,13 +710,14 @@ export class CollabEngine {
         this.updateActiveProfileCompanions(activeTrip.members, activeTrip.currentUser);
       }
     }
-    this.saveLocalOnly(parsed.state);
+    this.saveLocalOnly(nextState);
+    if (this.cloudCfg?.id) this.saveProfileWorkspace(this.cloudCfg.id, nextState);
     const notice = silent
       ? ''
       : parsed.updatedBy
         ? `已同步「${parsed.updatedBy}」的最新更新`
         : '已同步旅伴的最新行程';
-    this.onExternalUpdate(parsed.state, notice);
+    this.onExternalUpdate(nextState, notice);
     return true;
   }
 

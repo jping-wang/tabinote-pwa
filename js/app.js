@@ -19,9 +19,18 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v40';
+const APP_VERSION = 'v41';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v41',
+    date: '2026-12-19',
+    title: '智慧雙向合併同步 & 新增「活動」行程類別',
+    items: [
+      '修正兩人同時編輯互相覆蓋的問題：上傳前先讀取雲端並以項目 ID 進行智慧雙向合併（含刪除標記），保留雙方各自的新增與修改。',
+      '行程分類新增「活動」（景點／活動／美食／購物／交通／住宿），新增與編輯皆可使用。'
+    ]
+  },
   {
     version: 'v40',
     date: '2026-12-19',
@@ -1140,7 +1149,7 @@ function renderItinerary() {
             <div class="grid grid-cols-2 gap-2">
               <input name="time" type="text" value="15:00" required class="px-3 py-2.5 ios-input font-mono font-bold text-sm" />
               <select name="category" class="px-3 py-2.5 ios-input font-bold text-sm">
-                <option>景點</option><option>美食</option><option>購物</option><option>交通</option><option>住宿</option>
+                <option>景點</option><option>活動</option><option>美食</option><option>購物</option><option>交通</option><option>住宿</option>
               </select>
             </div>
             <input name="transport" type="text" value="大眾運輸或步行" placeholder="交通方式" class="w-full px-3.5 py-2 ios-input text-sm" />
@@ -2105,10 +2114,12 @@ function openManageSpotModal(type, id, idx) {
   document.getElementById('mgDelete').onclick = () => {
     const removed = day.items[idx];
     if (!removed) return;
+    collab.markDeleted(workspace, removed.id);
     day.items.splice(idx, 1);
     modal.classList.add('hidden');
     persist();
     showToast(`已刪除「${removed.title}」`, () => {
+      collab.unmarkDeleted(workspace, removed.id);
       day.items.splice(Math.min(idx, day.items.length), 0, removed);
       persist();
       showToast(`已復原「${removed.title}」`);
@@ -3499,7 +3510,7 @@ function openEditItemModal(type, id) {
         <input name="title" type="text" value="${esc(item.title)}" required class="w-full px-3 py-2.5 ios-input font-semibold" />
         <div class="grid grid-cols-2 gap-2">
           <input name="time" type="text" value="${esc(item.time)}" required class="px-3 py-2 ios-input font-mono font-bold text-sm" />
-          <select name="category" class="px-3 py-2 ios-input font-bold text-sm">${['景點', '美食', '購物', '交通', '住宿'].map((c) => `<option ${item.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
+          <select name="category" class="px-3 py-2 ios-input font-bold text-sm">${['景點', '活動', '美食', '購物', '交通', '住宿'].map((c) => `<option ${item.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
         </div>
         <input name="transport" type="text" value="${esc(item.transport || '')}" placeholder="交通方式" class="w-full px-3 py-2 ios-input text-sm" />
         <input id="editSpotMapsUrlInput" name="mapsUrl" type="text" value="${esc(item.mapsUrl || '')}" placeholder="貼上 Google 地圖分享文字或連結" class="w-full px-3 py-2 ios-input text-sm" />
@@ -4083,9 +4094,11 @@ function bindDynamicEvents() {
       const i = list.findIndex((x) => x.id === btn.dataset.id);
       if (i < 0) return;
       const removed = list[i];
+      if (!isPrivateShop()) collab.markDeleted(workspace, removed.id);
       const next = list.slice(); next.splice(i, 1);
       setShopList(next); persistShop();
       showToast(`已刪除「${removed.name}」`, () => {
+        if (!isPrivateShop()) collab.unmarkDeleted(workspace, removed.id);
         const curList = getShopList().slice();
         curList.splice(Math.min(i, curList.length), 0, removed);
         setShopList(curList); persistShop(); showToast('已復原商品');
@@ -4174,8 +4187,10 @@ function bindDynamicEvents() {
       const i = trip.expenses.findIndex((e) => e.id === btn.dataset.id);
       if (i < 0) return;
       const removed = trip.expenses[i];
+      collab.markDeleted(workspace, removed.id);
       trip.expenses.splice(i, 1); persist();
       showToast(`已刪除「${removed.title}」`, () => {
+        collab.unmarkDeleted(workspace, removed.id);
         trip.expenses.splice(Math.min(i, trip.expenses.length), 0, removed);
         persist(); showToast('已復原花費');
       });
