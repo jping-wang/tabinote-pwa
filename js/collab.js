@@ -170,6 +170,7 @@ export class CollabEngine {
     this.sseConnected = false;
     this.lifecycleBound = false;
     this._syncInFlight = false;
+    this._pendingPushState = null;
 
     if (this.channel) {
       this.channel.onmessage = (ev) => {
@@ -282,7 +283,11 @@ export class CollabEngine {
 
   // Pull-before-push smart merge so two people editing simultaneously never wipe each other's changes
   async safePushWithMerge(localState) {
-    if (!this.isCloudEnabled() || this._syncInFlight) return false;
+    if (!this.isCloudEnabled()) return false;
+    if (this._syncInFlight) {
+      this._pendingPushState = localState;
+      return false;
+    }
     this._syncInFlight = true;
     try {
       let stateToPush = localState;
@@ -303,6 +308,46 @@ export class CollabEngine {
       return res.ok;
     } finally {
       this._syncInFlight = false;
+      if (this._pendingPushState) {
+        const nextState = this._pendingPushState;
+        this._pendingPushState = null;
+        this.safePushWithMerge(nextState).catch(() => {});
+      }
+    }
+  }
+
+  // One-tap bidirectional sync for header sync button
+  async manualMergeSync(localState) {
+    if (!this.isCloudEnabled()) return { ok: false, message: '尚未設定雲端同步' };
+    if (this._syncInFlight) return { ok: false, message: '正在同步中，請稍候' };
+    this._syncInFlight = true;
+    try {
+      const check = await this.pullFromCloud(0, { force: true });
+      if (!check.ok) return { ok: false, message: check.error || '雲端連線失敗，請檢查網路' };
+      if (!check.exists || !check.data) {
+        const pushed = await this.pushToCloud(localState);
+        if (pushed.ok) this.lastKnownCloudUpdatedAt = Number(localState.updatedAt || Date.now());
+        return { ok: pushed.ok, message: pushed.ok ? '已上傳目前行程至雲端' : (pushed.error || '上傳失敗') };
+      }
+      const remoteTs = Number(check.data.updatedAt || 0);
+      const localTs = Number(localState?.updatedAt || 0);
+      const merged = mergeWorkspaces(localState, check.data.state);
+      this.saveLocalOnly(merged);
+      if (this.cloudCfg?.id) this.saveProfileWorkspace(this.cloudCfg.id, merged);
+      this.lastKnownCloudUpdatedAt = Math.max(this.lastKnownCloudUpdatedAt, remoteTs);
+      if (localTs > remoteTs) {
+        const pushed = await this.pushToCloud(merged);
+        if (pushed.ok) this.lastKnownCloudUpdatedAt = Number(merged.updatedAt || Date.now());
+      }
+      this.onExternalUpdate(merged, '');
+      return { ok: true, message: '已完成雙向同步，資料已是最新' };
+    } finally {
+      this._syncInFlight = false;
+      if (this._pendingPushState) {
+        const nextState = this._pendingPushState;
+        this._pendingPushState = null;
+        this.safePushWithMerge(nextState).catch(() => {});
+      }
     }
   }
 
@@ -827,17 +872,21 @@ export class CollabEngine {
   }
 }
 
-export function calculateSplitSettlements(expenses, members) {
+export function calculateSplitSettlements(expenses, members, exchangeRate = null) {
   const balances = {};
+  const rate = Number(exchangeRate) || 0;
   members.forEach((m) => { balances[m] = 0; });
 
   expenses.forEach((e) => {
     const payer = e.paidBy || members[0];
     const splitList = (e.splitBetween && e.splitBetween.length > 0) ? e.splitBetween : [payer];
-    const share = e.amountJpy / splitList.length;
+    const amt = (e.inputCurrency === 'TWD' && e.inputAmount != null && rate > 0)
+      ? (Number(e.inputAmount) || 0) / rate
+      : (Number(e.amountJpy) || 0);
+    const share = amt / splitList.length;
 
     if (balances[payer] === undefined) balances[payer] = 0;
-    balances[payer] += e.amountJpy;
+    balances[payer] += amt;
     splitList.forEach((m) => {
       if (balances[m] === undefined) balances[m] = 0;
       balances[m] -= share;

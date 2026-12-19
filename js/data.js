@@ -283,6 +283,7 @@ export function normalizeWorkspaceState(raw) {
 
   if (raw.version === 2 && Array.isArray(raw.trips) && raw.trips.length > 0) {
     raw.customCities = raw.customCities || {};
+    raw.deletedIds = raw.deletedIds && typeof raw.deletedIds === 'object' ? raw.deletedIds : {};
     raw.trips = raw.trips.map(normalizeTrip);
     if (!raw.trips.some((t) => t.id === raw.activeTripId)) {
       raw.activeTripId = raw.trips[0].id;
@@ -311,6 +312,7 @@ export function normalizeWorkspaceState(raw) {
       activeTripId: migratedTrip.id,
       customCities: {},
       trips: [migratedTrip],
+      deletedIds: {},
       updatedAt: raw.updatedAt || Date.now()
     };
   }

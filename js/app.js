@@ -19,9 +19,20 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v42';
+const APP_VERSION = 'v43';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v43',
+    date: '2026-12-19',
+    title: '一鍵即時同步、全行程搜尋、每人已付小計與同步穩定度修復',
+    items: [
+      '標題列新增「一鍵立即同步」按鈕（雲端啟用時顯示），點一下即執行雙向合併並帶旋轉回饋，免再進工具箱 3 層操作。',
+      '標題列新增「全行程搜尋」放大鏡，可一次跨天搜尋所有景點／交通／航班、共享與私人購物清單及記帳花費，點結果直接跳轉。',
+      '記帳總覽新增「每人已付」小計膠囊，快速掌握每位旅伴已先墊付的台幣總額；並修正台幣花費在調整匯率後的分帳換算基準。',
+      '強化多人同步穩定度：補上快速連續編輯的待推排隊佇列、補齊票券／飯店／行李／旅伴／旅程的刪除墓碑防復活、全項目編輯補上 updatedAt 時間戳，並修正連線狀態標籤底色。'
+    ]
+  },
   {
     version: 'v42',
     date: '2026-12-19',
@@ -429,6 +440,10 @@ function toLocalFromTwd(twdAmt) {
 function getExpenseTwd(e) {
   if (e?.inputCurrency === 'TWD' && e.inputAmount != null) return Math.round(Number(e.inputAmount) || 0);
   return toTwd(e?.amountJpy);
+}
+function getExpenseLocalAmt(e) {
+  if (e?.inputCurrency === 'TWD' && e.inputAmount != null) return toLocalFromTwd(e.inputAmount);
+  return Number(e?.amountJpy) || 0;
 }
 const esc = (str) => String(str ?? '')
   .replace(/&/g, '&amp;')
@@ -1520,10 +1535,10 @@ function renderExpenses() {
   const trip = getActiveTrip();
   const profile = getActiveProfile();
   const cur = getCurrency();
-  const totalAmt = trip.expenses.reduce((s, e) => s + (Number(e.amountJpy) || 0), 0);
+  const totalAmt = trip.expenses.reduce((s, e) => s + getExpenseLocalAmt(e), 0);
   const totalTwd = trip.expenses.reduce((s, e) => s + getExpenseTwd(e), 0);
   const budgetPct = Math.min(100, Math.round((totalAmt / (trip.budgetJpy || 1)) * 100));
-  const { transfers } = calculateSplitSettlements(trip.expenses, trip.members);
+  const { transfers } = calculateSplitSettlements(trip.expenses, trip.members, trip.exchangeRate);
   const defAmt = profile.defaultConvAmount || 100;
   const tfRate = profile.taxFreeRate || 0;
   const tfCalc = tfRate > 0 ? Math.round(defAmt / (1 + tfRate / 100)) : 0;
@@ -1550,7 +1565,7 @@ function renderExpenses() {
       ${(() => {
         if (totalAmt <= 0) return '';
         const byCat = {};
-        trip.expenses.forEach((e) => { byCat[e.category || '其他'] = (byCat[e.category || '其他'] || 0) + (Number(e.amountJpy) || 0); });
+        trip.expenses.forEach((e) => { byCat[e.category || '其他'] = (byCat[e.category || '其他'] || 0) + getExpenseLocalAmt(e); });
         return `
           <div class="pt-2.5 border-t border-[var(--t-sep)] space-y-1.5">
             ${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([cat, amt]) => {
@@ -1562,6 +1577,27 @@ function renderExpenses() {
                   <span class="font-mono text-[var(--t-muted)] shrink-0">${pct}%</span>
                 </div>`;
             }).join('')}
+          </div>`;
+      })()}
+
+      ${(() => {
+        if (trip.expenses.length === 0) return '';
+        const paidMap = {};
+        trip.expenses.forEach((e) => {
+          const who = e.paidBy || trip.members[0] || '我';
+          paidMap[who] = (paidMap[who] || 0) + getExpenseTwd(e);
+        });
+        const entries = Object.entries(paidMap).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+        if (entries.length === 0) return '';
+        return `
+          <div class="pt-2.5 border-t border-[var(--t-sep)] flex flex-wrap items-center gap-1.5">
+            <span class="text-xs font-extrabold text-[var(--t-muted)] mr-0.5">每人已付</span>
+            ${entries.map(([who, twd]) => `
+              <span class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-[var(--t-bg)] text-[var(--t-ink)]">
+                <span>${esc(who)}</span>
+                <span class="font-mono text-[var(--t-primary)]">$${fmt(twd)}</span>
+              </span>
+            `).join('')}
           </div>`;
       })()}
 
@@ -2337,7 +2373,7 @@ function openCollabModal() {
       <div class="flex items-center justify-between gap-2">
         <span class="text-sm font-extrabold text-[var(--t-ink)]">3. 雲端同步設定（可切換群組）</span>
         <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
-          collab.isCloudEnabled() ? 'bg-[var(--t-tint-bg)] text-[var(--t-tint-text)]' : 'bg-[var(--t-bg)] text-[var(--t-muted)]'
+          collab.isCloudEnabled() ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)]' : 'bg-[var(--t-bg)] text-[var(--t-muted)]'
         }">${collab.isCloudEnabled() ? (collab.cloudCfg.provider === 'supabase' ? 'Supabase 已連線' : (collab.sseConnected ? 'Firebase 即時中' : 'Firebase 已設定')) : '選配'}</span>
       </div>
 
@@ -2472,11 +2508,13 @@ function openCollabModal() {
         if (!ok) return;
       }
       const prevUser = trip.currentUser;
+      collab.markDeleted(workspace, `member:${name}`);
       trip.members.splice(idx, 1);
       if (trip.currentUser === name) trip.currentUser = trip.members[0];
       collab.updateActiveProfileCompanions(trip.members, trip.currentUser);
       persist(); openCollabModal();
       showToast(`已移除旅伴「${name}」`, () => {
+        collab.unmarkDeleted(workspace, `member:${name}`);
         if (!trip.members.includes(name)) trip.members.splice(Math.min(idx, trip.members.length), 0, name);
         if (prevUser === name) trip.currentUser = name;
         collab.updateActiveProfileCompanions(trip.members, trip.currentUser);
@@ -2488,6 +2526,7 @@ function openCollabModal() {
     e.preventDefault();
     const name = e.target.memberName.value.trim();
     if (name && !trip.members.includes(name)) {
+      collab.unmarkDeleted(workspace, `member:${name}`);
       trip.members.push(name); trip.currentUser = name;
       collab.updateActiveProfileCompanions(trip.members, trip.currentUser);
       persist(); openCollabModal();
@@ -2983,7 +3022,7 @@ function openTicketsModal() {
     input.onchange = async (e) => {
       const f = e.target.files?.[0]; if (!f) return;
       const tk = trip.tickets.find((t) => t.id === input.dataset.id); if (!tk) return;
-      try { tk.image = await compressImageFile(f, 1200, 0.82); persist(); openTicketsModal(); showToast('已更新票券截圖'); } catch (_) {}
+      try { tk.image = await compressImageFile(f, 1200, 0.82); tk.updatedAt = Date.now(); persist(); openTicketsModal(); showToast('已更新票券截圖'); } catch (_) {}
     };
   });
   box.querySelectorAll('[data-action="delete-ticket"]').forEach((btn) => {
@@ -2991,8 +3030,9 @@ function openTicketsModal() {
       const i = trip.tickets.findIndex((t) => t.id === btn.dataset.id);
       if (i < 0) return;
       const removed = trip.tickets[i];
+      collab.markDeleted(workspace, removed.id);
       trip.tickets.splice(i, 1); persist(); openTicketsModal();
-      showToast(`已刪除「${removed.title}」`, () => { trip.tickets.splice(Math.min(i, trip.tickets.length), 0, removed); persist(); openTicketsModal(); showToast('已復原票券'); });
+      showToast(`已刪除「${removed.title}」`, () => { collab.unmarkDeleted(workspace, removed.id); trip.tickets.splice(Math.min(i, trip.tickets.length), 0, removed); persist(); openTicketsModal(); showToast('已復原票券'); });
     };
   });
   const newTicketImgInput = document.getElementById('newTicketImgInput');
@@ -3000,7 +3040,7 @@ function openTicketsModal() {
   document.getElementById('addTicketForm').onsubmit = (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    trip.tickets.unshift({ id: 'tk-' + Date.now(), title: (fd.get('title') || '').trim(), category: fd.get('category') || '票券', note: (fd.get('note') || '').trim(), image: pendingTicketImage });
+    trip.tickets.unshift({ id: 'tk-' + Date.now(), title: (fd.get('title') || '').trim(), category: fd.get('category') || '票券', note: (fd.get('note') || '').trim(), image: pendingTicketImage, updatedAt: Date.now() });
     pendingTicketImage = ''; persist(); openTicketsModal(); showToast('已加入票券夾');
   };
 }
@@ -3122,14 +3162,15 @@ function openEmergencyModal(taxiHotelId = null) {
       const i = trip.hotels.findIndex((h) => h.id === btn.dataset.id);
       if (i < 0) return;
       const removed = trip.hotels[i];
+      collab.markDeleted(workspace, removed.id);
       trip.hotels.splice(i, 1); persist(); openEmergencyModal(null);
-      showToast(`已刪除「${removed.name}」`, () => { trip.hotels.splice(Math.min(i, trip.hotels.length), 0, removed); persist(); openEmergencyModal(null); showToast('已復原飯店'); });
+      showToast(`已刪除「${removed.name}」`, () => { collab.unmarkDeleted(workspace, removed.id); trip.hotels.splice(Math.min(i, trip.hotels.length), 0, removed); persist(); openEmergencyModal(null); showToast('已復原飯店'); });
     };
   });
   document.getElementById('addHotelForm').onsubmit = (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    trip.hotels.push({ id: 'ht-' + Date.now(), name: (fd.get('name') || '').trim(), jpName: (fd.get('jpName') || '').trim(), address: (fd.get('address') || '').trim(), phone: (fd.get('phone') || '').trim(), dates: (fd.get('dates') || '').trim() });
+    trip.hotels.push({ id: 'ht-' + Date.now(), name: (fd.get('name') || '').trim(), jpName: (fd.get('jpName') || '').trim(), address: (fd.get('address') || '').trim(), phone: (fd.get('phone') || '').trim(), dates: (fd.get('dates') || '').trim(), updatedAt: Date.now() });
     persist(); openEmergencyModal(null); showToast('已新增飯店');
   };
   document.getElementById('saveEmergencyNoteForm').onsubmit = (e) => {
@@ -3205,21 +3246,22 @@ function openPackingModal() {
   document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
   modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
   box.querySelectorAll('[data-action="packing-filter"]').forEach((btn) => { btn.onclick = () => { packingFilter = btn.dataset.filter; openPackingModal(); }; });
-  document.getElementById('resetPackingBtn').onclick = () => { trip.packingList.forEach((i) => { i.packed = false; }); persist(); openPackingModal(); };
-  box.querySelectorAll('[data-action="toggle-packing"]').forEach((chk) => { chk.onchange = () => { const it = trip.packingList.find((i) => i.id === chk.dataset.id); if (it) it.packed = chk.checked; persist(); openPackingModal(); }; });
+  document.getElementById('resetPackingBtn').onclick = () => { const now = Date.now(); trip.packingList.forEach((i) => { i.packed = false; i.updatedAt = now; }); persist(); openPackingModal(); };
+  box.querySelectorAll('[data-action="toggle-packing"]').forEach((chk) => { chk.onchange = () => { const it = trip.packingList.find((i) => i.id === chk.dataset.id); if (it) { it.packed = chk.checked; it.updatedAt = Date.now(); } persist(); openPackingModal(); }; });
   box.querySelectorAll('[data-action="delete-packing"]').forEach((btn) => {
     btn.onclick = () => {
       const i = trip.packingList.findIndex((x) => x.id === btn.dataset.id);
       if (i < 0) return;
       const removed = trip.packingList[i];
+      collab.markDeleted(workspace, removed.id);
       trip.packingList.splice(i, 1); persist(); openPackingModal();
-      showToast(`已刪除「${removed.name}」`, () => { trip.packingList.splice(Math.min(i, trip.packingList.length), 0, removed); persist(); openPackingModal(); showToast('已復原行李項目'); });
+      showToast(`已刪除「${removed.name}」`, () => { collab.unmarkDeleted(workspace, removed.id); trip.packingList.splice(Math.min(i, trip.packingList.length), 0, removed); persist(); openPackingModal(); showToast('已復原行李項目'); });
     };
   });
   document.getElementById('addPackingForm').onsubmit = (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    trip.packingList.push({ id: 'pk-' + Date.now(), category: fd.get('category') || '其他', name: (fd.get('name') || '').trim(), packed: false });
+    trip.packingList.push({ id: 'pk-' + Date.now(), category: fd.get('category') || '其他', name: (fd.get('name') || '').trim(), packed: false, updatedAt: Date.now() });
     persist(); openPackingModal();
   };
 }
@@ -3572,6 +3614,7 @@ function openEditItemModal(type, id) {
       const parsedMap = parseGoogleMapsShareInput(fd.get('mapsUrl'));
       item.title = (fd.get('title') || '').trim(); item.time = (fd.get('time') || '').trim(); item.category = fd.get('category');
       item.transport = (fd.get('transport') || '').trim(); item.mapsUrl = parsedMap.url; item.note = (fd.get('note') || '').trim();
+      item.updatedAt = Date.now();
       modal.classList.add('hidden'); persist(); showToast('已更新景點');
     };
     return;
@@ -3615,6 +3658,7 @@ function openEditItemModal(type, id) {
       item.time = depTime || item.time; item.title = `${flightNo} ${airline}`.trim();
       item.transport = (fd.get('transport') || '').trim(); item.note = (fd.get('note') || '').trim();
       item.flight = { flightNo, airline, depAirport: (fd.get('depAirport') || '').trim(), depTerminal: (fd.get('depTerminal') || '').trim(), depTime, arrAirport: (fd.get('arrAirport') || '').trim(), arrTerminal: (fd.get('arrTerminal') || '').trim(), arrTime: (fd.get('arrTime') || '').trim(), bookingRef: (fd.get('bookingRef') || '').trim().toUpperCase() };
+      item.updatedAt = Date.now();
       modal.classList.add('hidden'); persist(); showToast('已更新航班');
     };
     return;
@@ -3675,6 +3719,7 @@ function openEditItemModal(type, id) {
         arrTime: (fd.get('arrTime') || '').trim(),
         seatInfo: (fd.get('seatInfo') || '').trim()
       };
+      item.updatedAt = Date.now();
       modal.classList.add('hidden'); persist(); showToast('已更新交通');
     };
     return;
@@ -3700,6 +3745,7 @@ function openEditItemModal(type, id) {
       e.preventDefault(); const fd = new FormData(e.target);
       item.name = (fd.get('name') || '').trim(); item.targetPriceJpy = Number(fd.get('price')) || 0;
       item.store = (fd.get('store') || '').trim(); item.owner = (fd.get('owner') || '').trim() || trip.currentUser;
+      item.updatedAt = Date.now();
       modal.classList.add('hidden'); persistShop(); showToast('已更新商品');
     };
     return;
@@ -3746,6 +3792,7 @@ function openEditItemModal(type, id) {
       exp.inputCurrency = inCur; exp.inputAmount = rawAmt;
       exp.amountJpy = inCur === 'TWD' ? toLocalFromTwd(rawAmt) : rawAmt;
       exp.category = fd.get('category'); exp.payment = fd.get('payment'); exp.paidBy = paidBy; exp.splitBetween = splitBetween.length ? splitBetween : [paidBy];
+      exp.updatedAt = Date.now();
       modal.classList.add('hidden'); persist(); showToast('已更新花費');
     };
     return;
@@ -3772,6 +3819,7 @@ function openEditItemModal(type, id) {
       e.preventDefault(); const fd = new FormData(e.target);
       ht.name = (fd.get('name') || '').trim(); ht.dates = (fd.get('dates') || '').trim(); ht.jpName = (fd.get('jpName') || '').trim();
       ht.address = (fd.get('address') || '').trim(); ht.phone = (fd.get('phone') || '').trim();
+      ht.updatedAt = Date.now();
       persist(); openEmergencyModal(null); showToast('已更新飯店');
     };
   }
@@ -3794,8 +3842,8 @@ function render() {
   const greeting = getLocalGreeting(profile.code, phase, activeCityName);
   document.getElementById('headerTripTitle').textContent = `${profile.flag} ${trip.tripTitle}`;
   document.getElementById('headerDateRange').textContent = `${greeting}${statusText ? ` · ${statusText}` : ` · ${formatShortRange(trip.startDate, trip.endDate)}`}`;
-  const cloudDot = document.getElementById('headerCloudDot');
-  if (cloudDot) cloudDot.classList.toggle('hidden', !collab.isCloudEnabled());
+  const syncBtn = document.getElementById('headerSyncBtn');
+  if (syncBtn) syncBtn.classList.toggle('hidden', !collab.isCloudEnabled());
   updateHeaderClock();
 
   const prevDayStrip = document.getElementById('dayPickerStrip');
@@ -3868,10 +3916,12 @@ function bindDynamicEvents() {
       });
       if (!ok) return;
       const prevActiveId = workspace.activeTripId;
+      collab.markDeleted(workspace, removed.id);
       workspace.trips.splice(idx, 1);
       if (workspace.activeTripId === removed.id) { workspace.activeTripId = workspace.trips[0].id; ui.selectedDayIdx = 0; }
       persist(); ensureWeatherForSelectedDay();
       showToast(`已刪除「${removed.tripTitle}」`, () => {
+        collab.unmarkDeleted(workspace, removed.id);
         workspace.trips.splice(Math.min(idx, workspace.trips.length), 0, removed);
         workspace.activeTripId = prevActiveId;
         persist(); ensureWeatherForSelectedDay();
@@ -4007,7 +4057,7 @@ function bindDynamicEvents() {
     btn.onclick = () => { ui.addFormMode = btn.dataset.mode; render(); };
   });
   main.querySelectorAll('[data-action="toggle-spot-done"]').forEach((btn) => {
-    btn.onclick = () => { const it = trip.days[ui.selectedDayIdx].items.find((i) => i.id === btn.dataset.id); if (it) { it.done = !it.done; persist(); } };
+    btn.onclick = () => { const it = trip.days[ui.selectedDayIdx].items.find((i) => i.id === btn.dataset.id); if (it) { it.done = !it.done; it.updatedAt = Date.now(); persist(); } };
   });
   main.querySelectorAll('[data-action="manage-spot"]').forEach((btn) => {
     btn.onclick = () => openManageSpotModal(btn.dataset.type, btn.dataset.id, Number(btn.dataset.idx));
@@ -4036,7 +4086,7 @@ function bindDynamicEvents() {
   if (addSpotForm) {
     addSpotForm.onsubmit = (e) => {
       e.preventDefault(); const fd = new FormData(addSpotForm);
-      trip.days[ui.selectedDayIdx].items.push({ id: 'it-' + Date.now(), time: fd.get('time'), title: fd.get('title'), category: fd.get('category'), transport: fd.get('transport'), note: fd.get('note'), mapsUrl: (fd.get('mapsUrl') || '').trim(), photos: ui.pendingSpotPhotos.slice(), addedBy: trip.currentUser });
+      trip.days[ui.selectedDayIdx].items.push({ id: 'it-' + Date.now(), time: fd.get('time'), title: fd.get('title'), category: fd.get('category'), transport: fd.get('transport'), note: fd.get('note'), mapsUrl: (fd.get('mapsUrl') || '').trim(), photos: ui.pendingSpotPhotos.slice(), addedBy: trip.currentUser, updatedAt: Date.now() });
       ui.pendingSpotPhotos = []; ui.showAddForm = false; persist(); showToast('已加入行程');
     };
   }
@@ -4063,7 +4113,8 @@ function bindDynamicEvents() {
           arrTime: (fd.get('arrTime') || '').trim(),
           seatInfo: (fd.get('seatInfo') || '').trim()
         },
-        addedBy: trip.currentUser
+        addedBy: trip.currentUser,
+        updatedAt: Date.now()
       });
       ui.showAddForm = false; persist(); showToast(`已加入${transitType} ${lineName}`);
     };
@@ -4077,7 +4128,8 @@ function bindDynamicEvents() {
         id: 'it-fl-' + Date.now(), time: depTime || '09:00', title: `${flightNo} ${airline}`.trim(), category: '航班',
         transport: `${fd.get('depAirport')} → ${fd.get('arrAirport')}`, note: (fd.get('note') || '').trim(), mapsUrl: '', photos: [],
         flight: { flightNo, airline, depAirport: fd.get('depAirport'), depTerminal: fd.get('depTerminal'), depTime, arrAirport: fd.get('arrAirport'), arrTerminal: fd.get('arrTerminal'), arrTime: fd.get('arrTime'), bookingRef: (fd.get('bookingRef') || '').trim().toUpperCase() },
-        addedBy: trip.currentUser
+        addedBy: trip.currentUser,
+        updatedAt: Date.now()
       });
       ui.showAddForm = false; persist(); showToast(`已加入航班 ${flightNo}`);
     };
@@ -4112,7 +4164,7 @@ function bindDynamicEvents() {
   if (quickAddSearch) {
     quickAddSearch.onclick = () => {
       const r = resolveLocalKeyword(ui.priceKeyword); if (!r.display) return;
-      getShopList().unshift({ id: 'sh-' + Date.now(), name: r.display, jpKeyword: r.local, category: r.matchedPreset?.category || '購物', targetPriceJpy: r.matchedPreset?.refPrice || profile.defaultConvAmount || 100, store: '待比價', bought: false, taxFree: true, transferred: false, owner: trip.currentUser });
+      getShopList().unshift({ id: 'sh-' + Date.now(), name: r.display, jpKeyword: r.local, category: r.matchedPreset?.category || '購物', targetPriceJpy: r.matchedPreset?.refPrice || profile.defaultConvAmount || 100, store: '待比價', bought: false, taxFree: true, transferred: false, owner: trip.currentUser, updatedAt: Date.now() });
       persistShop(); showToast(`已加入：${r.display}`);
     };
   }
@@ -4122,11 +4174,11 @@ function bindDynamicEvents() {
   if (addShopForm) {
     addShopForm.onsubmit = (e) => {
       e.preventDefault(); const fd = new FormData(addShopForm); const name = fd.get('name');
-      getShopList().unshift({ id: 'sh-' + Date.now(), name, jpKeyword: resolveLocalKeyword(name).local, category: '購物', targetPriceJpy: Number(fd.get('price')) || 0, store: fd.get('store') || '當地通路', bought: false, taxFree: true, transferred: false, owner: trip.currentUser });
+      getShopList().unshift({ id: 'sh-' + Date.now(), name, jpKeyword: resolveLocalKeyword(name).local, category: '購物', targetPriceJpy: Number(fd.get('price')) || 0, store: fd.get('store') || '當地通路', bought: false, taxFree: true, transferred: false, owner: trip.currentUser, updatedAt: Date.now() });
       ui.showAddShopping = false; persistShop(); showToast('已加入購買清單');
     };
   }
-  main.querySelectorAll('[data-action="toggle-bought"]').forEach((chk) => { chk.onchange = () => { const it = getShopList().find((i) => i.id === chk.dataset.id); if (it) it.bought = chk.checked; persistShop(); }; });
+  main.querySelectorAll('[data-action="toggle-bought"]').forEach((chk) => { chk.onchange = () => { const it = getShopList().find((i) => i.id === chk.dataset.id); if (it) { it.bought = chk.checked; it.updatedAt = Date.now(); } persistShop(); }; });
   main.querySelectorAll('[data-action="delete-shopping"]').forEach((btn) => {
     btn.onclick = () => {
       const list = getShopList();
@@ -4147,8 +4199,8 @@ function bindDynamicEvents() {
   main.querySelectorAll('[data-action="transfer-expense"]').forEach((btn) => {
     btn.onclick = () => {
       const it = getShopList().find((i) => i.id === btn.dataset.id); if (!it || it.transferred) return;
-      it.transferred = true;
-      trip.expenses.push({ id: 'ex-' + Date.now(), date: trip.days[ui.selectedDayIdx].date, title: it.name, category: '購物', amountJpy: Number(it.targetPriceJpy) || 0, payment: '信用卡', paidBy: trip.currentUser, splitBetween: [trip.currentUser] });
+      it.transferred = true; it.updatedAt = Date.now();
+      trip.expenses.push({ id: 'ex-' + Date.now(), date: trip.days[ui.selectedDayIdx].date, title: it.name, category: '購物', amountJpy: Number(it.targetPriceJpy) || 0, payment: '信用卡', paidBy: trip.currentUser, splitBetween: [trip.currentUser], updatedAt: Date.now() });
       persist(); showToast(`已轉入記帳：${it.name}`);
     };
   });
@@ -4156,9 +4208,9 @@ function bindDynamicEvents() {
   // Expense handlers
   main.querySelectorAll('[data-action="copy-settlements"]').forEach((btn) => {
     btn.onclick = async () => {
-      const { transfers } = calculateSplitSettlements(trip.expenses, trip.members);
+      const { transfers } = calculateSplitSettlements(trip.expenses, trip.members, trip.exchangeRate);
       if (transfers.length === 0) return;
-      const totalAmt = trip.expenses.reduce((s, e) => s + (Number(e.amountJpy) || 0), 0);
+      const totalAmt = trip.expenses.reduce((s, e) => s + getExpenseLocalAmt(e), 0);
       const totalTwd = trip.expenses.reduce((s, e) => s + getExpenseTwd(e), 0);
       const lines = [
         `${profile.flag} ${trip.tripTitle}｜分帳結算`,
@@ -4217,7 +4269,7 @@ function bindDynamicEvents() {
       const inCur = fd.get('inputCurrency') || 'LOCAL';
       const rawAmt = Number(fd.get('amount')) || 0;
       const amountJpy = inCur === 'TWD' ? toLocalFromTwd(rawAmt) : rawAmt;
-      trip.expenses.push({ id: 'ex-' + Date.now(), date: trip.days[ui.selectedDayIdx].date, title: fd.get('title'), category: fd.get('category'), amountJpy, inputCurrency: inCur, inputAmount: rawAmt, payment: fd.get('payment'), paidBy, splitBetween: splitBetween.length ? splitBetween : [paidBy] });
+      trip.expenses.push({ id: 'ex-' + Date.now(), date: trip.days[ui.selectedDayIdx].date, title: fd.get('title'), category: fd.get('category'), amountJpy, inputCurrency: inCur, inputAmount: rawAmt, payment: fd.get('payment'), paidBy, splitBetween: splitBetween.length ? splitBetween : [paidBy], updatedAt: Date.now() });
       ui.showAddExpense = false; persist(); showToast(inCur === 'TWD' ? `已記帳 台幣 $${fmt(rawAmt)}` : `已記帳 ${cur.symbol}${fmt(rawAmt)}`);
     };
   }
@@ -4312,6 +4364,187 @@ document.querySelectorAll('.nav-btn').forEach((btn) => {
 });
 document.getElementById('openTripManagerBtn').onclick = () => { ui.activeTab = 'trips'; render(); };
 document.getElementById('openToolboxBtn').onclick = openToolboxModal;
+
+function openGlobalSearchModal() {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  const trip = getActiveTrip();
+  const cur = getCurrency();
+
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)] inline-flex items-center gap-1.5">${icon('search', 18)}<span>搜尋全行程與花費</span></h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">關閉</button>
+    </div>
+    <div class="relative">
+      <input id="globalSearchInput" type="search" placeholder="輸入景點、餐廳、列車、商品或花費關鍵字..." autocomplete="off" class="w-full px-3.5 py-3 ios-input text-sm font-semibold" />
+    </div>
+    <div id="globalSearchResults" class="space-y-3"></div>
+  `;
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+
+  const input = document.getElementById('globalSearchInput');
+  const resBox = document.getElementById('globalSearchResults');
+
+  const renderResults = (rawQ) => {
+    const q = String(rawQ || '').trim().toLowerCase();
+    if (!q) {
+      const totalSpots = (trip.days || []).reduce((s, d) => s + (d.items?.length || 0), 0);
+      resBox.innerHTML = `
+        <div class="ios-card p-4 text-xs text-[var(--t-muted)] leading-relaxed space-y-1.5">
+          <div class="font-extrabold text-[var(--t-ink)]">快速查找「${esc(trip.tripTitle)}」</div>
+          <div>可一次搜尋共 <span class="font-mono font-bold text-[var(--t-primary)]">${totalSpots}</span> 筆行程、<span class="font-mono font-bold text-[var(--t-primary)]">${(trip.shoppingList || []).length}</span> 筆共享購物、<span class="font-mono font-bold text-[var(--t-primary)]">${(trip.expenses || []).length}</span> 筆記帳。</div>
+        </div>`;
+      return;
+    }
+
+    const spotHits = [];
+    (trip.days || []).forEach((d, dayIdx) => {
+      const cityNames = (d.cities || []).map((ck) => getCityInfo(ck).name).join('・');
+      (d.items || []).forEach((it) => {
+        const hay = [
+          it.title, it.category, it.time, it.transport, it.note, cityNames,
+          it.flight?.flightNo, it.flight?.airline, it.flight?.depAirport, it.flight?.arrAirport,
+          it.transit?.lineName, it.transit?.depStation, it.transit?.arrStation
+        ].filter(Boolean).join(' ').toLowerCase();
+        if (hay.includes(q)) spotHits.push({ dayIdx, day: d, item: it });
+      });
+    });
+
+    const shopHits = [];
+    (trip.shoppingList || []).forEach((it) => {
+      const hay = [it.name, it.jpKeyword, it.store, it.owner, it.category].filter(Boolean).join(' ').toLowerCase();
+      if (hay.includes(q)) shopHits.push({ scope: 'shared', item: it });
+    });
+    const privList = (() => {
+      try {
+        const map = JSON.parse(localStorage.getItem('tabinote_private_shopping_v1') || '{}') || {};
+        return Array.isArray(map[trip.id]) ? map[trip.id] : [];
+      } catch (_) { return []; }
+    })();
+    privList.forEach((it) => {
+      const hay = [it.name, it.jpKeyword, it.store, it.owner, it.category].filter(Boolean).join(' ').toLowerCase();
+      if (hay.includes(q)) shopHits.push({ scope: 'private', item: it });
+    });
+
+    const expHits = [];
+    (trip.expenses || []).forEach((e) => {
+      const hay = [e.title, e.category, e.paidBy, e.payment, e.date].filter(Boolean).join(' ').toLowerCase();
+      if (hay.includes(q)) expHits.push(e);
+    });
+
+    const totalHits = spotHits.length + shopHits.length + expHits.length;
+    if (totalHits === 0) {
+      resBox.innerHTML = `<div class="ios-card p-4 text-sm font-bold text-center text-[var(--t-muted)]">找不到包含「${esc(rawQ.trim())}」的項目</div>`;
+      return;
+    }
+
+    resBox.innerHTML = `
+      ${spotHits.length > 0 ? `
+        <section class="ios-card p-3.5 space-y-2">
+          <div class="text-xs font-extrabold text-[var(--t-muted)]">行程（${spotHits.length}）</div>
+          ${spotHits.slice(0, 20).map((h) => `
+            <button type="button" data-jump-day="${h.dayIdx}" class="w-full text-left p-2.5 rounded-xl bg-[var(--t-bg)] flex items-center justify-between gap-2 active:scale-[0.99] transition">
+              <div class="min-w-0">
+                <div class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(h.item.title)}</div>
+                <div class="text-xs text-[var(--t-muted)] truncate">Day ${h.day.dayNumber}（${esc(h.day.date)}）· ${esc(h.item.time || '')} · ${esc(h.item.category || '景點')}</div>
+              </div>
+              <span class="shrink-0 text-xs font-extrabold text-[var(--t-primary)]">查看</span>
+            </button>
+          `).join('')}
+        </section>
+      ` : ''}
+
+      ${shopHits.length > 0 ? `
+        <section class="ios-card p-3.5 space-y-2">
+          <div class="text-xs font-extrabold text-[var(--t-muted)]">購物清單（${shopHits.length}）</div>
+          ${shopHits.slice(0, 15).map((h) => `
+            <button type="button" data-jump-shop="${h.scope}" class="w-full text-left p-2.5 rounded-xl bg-[var(--t-bg)] flex items-center justify-between gap-2 active:scale-[0.99] transition">
+              <div class="min-w-0">
+                <div class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(h.item.name)}</div>
+                <div class="text-xs text-[var(--t-muted)] truncate">${h.scope === 'private' ? '私人清單' : '共享清單'} · ${esc(h.item.store || '待比價')}${h.item.bought ? ' · 已買' : ''}</div>
+              </div>
+              <span class="shrink-0 text-xs font-mono font-bold text-[var(--t-primary)]">${esc(cur.symbol)}${fmt(h.item.targetPriceJpy)}</span>
+            </button>
+          `).join('')}
+        </section>
+      ` : ''}
+
+      ${expHits.length > 0 ? `
+        <section class="ios-card p-3.5 space-y-2">
+          <div class="text-xs font-extrabold text-[var(--t-muted)]">記帳花費（${expHits.length}）</div>
+          ${expHits.slice(0, 15).map((e) => `
+            <button type="button" data-jump-exp="1" class="w-full text-left p-2.5 rounded-xl bg-[var(--t-bg)] flex items-center justify-between gap-2 active:scale-[0.99] transition">
+              <div class="min-w-0">
+                <div class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(e.title)}</div>
+                <div class="text-xs text-[var(--t-muted)] truncate">${esc(e.date)} · ${esc(e.category || '')} · ${esc(e.paidBy || '我')}先付</div>
+              </div>
+              <span class="shrink-0 text-xs font-mono font-bold text-[var(--t-primary)]">$${fmt(getExpenseTwd(e))}</span>
+            </button>
+          `).join('')}
+        </section>
+      ` : ''}
+    `;
+
+    resBox.querySelectorAll('[data-jump-day]').forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.jumpDay) || 0;
+        ui.activeTab = 'itinerary';
+        ui.selectedDayIdx = idx;
+        modal.classList.add('hidden');
+        render();
+        ensureWeatherForSelectedDay();
+        const d = trip.days[idx];
+        if (d) showToast(`已跳至 Day ${d.dayNumber}（${d.date}）`);
+      };
+    });
+    resBox.querySelectorAll('[data-jump-shop]').forEach((btn) => {
+      btn.onclick = () => {
+        ui.shopScope = btn.dataset.jumpShop === 'private' ? 'private' : 'shared';
+        privateShopCache = null;
+        localStorage.setItem('tabinote_shop_scope_v1', ui.shopScope);
+        ui.activeTab = 'shopping';
+        modal.classList.add('hidden');
+        render();
+      };
+    });
+    resBox.querySelectorAll('[data-jump-exp]').forEach((btn) => {
+      btn.onclick = () => {
+        ui.activeTab = 'expenses';
+        modal.classList.add('hidden');
+        render();
+      };
+    });
+  };
+
+  renderResults('');
+  input.oninput = () => renderResults(input.value);
+  setTimeout(() => { try { input.focus(); } catch (_) {} }, 50);
+}
+
+const openSearchBtn = document.getElementById('openSearchBtn');
+if (openSearchBtn) openSearchBtn.onclick = openGlobalSearchModal;
+
+const headerSyncBtn = document.getElementById('headerSyncBtn');
+if (headerSyncBtn) {
+  headerSyncBtn.onclick = async () => {
+    const iconEl = document.getElementById('headerSyncIcon');
+    if (iconEl) iconEl.classList.add('animate-spin');
+    headerSyncBtn.disabled = true;
+    try {
+      const res = await collab.manualMergeSync(workspace);
+      showToast(res.message || (res.ok ? '已同步最新資料' : '同步失敗'));
+    } catch (_) {
+      showToast('雲端同步失敗，請稍後再試');
+    } finally {
+      if (iconEl) iconEl.classList.remove('animate-spin');
+      headerSyncBtn.disabled = false;
+    }
+  };
+}
 
 // Lock background page scroll & enable smooth swipe-down-to-close on bottom sheet modals
 (() => {

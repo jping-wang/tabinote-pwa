@@ -45,11 +45,19 @@
           <div id="headerDateRange" class="text-xs font-semibold text-[var(--t-primary)] leading-snug">12/15–12/30（共 16 天）</div>
         </button>
 
-        <button id="openToolboxBtn" type="button" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--t-tint)] border border-[var(--t-sep)] text-[var(--t-tint-text)] text-xs font-extrabold shadow-sm active:scale-95 transition">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>
-          <span>工具箱</span>
-          <span id="headerCloudDot" class="hidden w-2 h-2 rounded-full bg-[var(--t-primary)]" title="雲端即時同步中" aria-label="雲端即時同步中"></span>
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="headerSyncBtn" type="button" aria-label="立即同步雲端" title="點此立即雙向同步" class="hidden relative shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)] shadow-sm active:scale-95 transition">
+            <svg id="headerSyncIcon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2 5.3"/><path d="M20 4v7h-7"/></svg>
+            <span id="headerCloudDot" class="absolute top-1 right-1 w-2 h-2 rounded-full bg-[var(--t-primary)] ring-2 ring-[var(--t-card)]" aria-hidden="true"></span>
+          </button>
+          <button id="openSearchBtn" type="button" aria-label="搜尋全行程與花費" title="搜尋全行程、購物與記帳" class="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)] shadow-sm active:scale-95 transition">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          </button>
+          <button id="openToolboxBtn" type="button" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--t-tint)] border border-[var(--t-sep)] text-[var(--t-tint-text)] text-xs font-extrabold shadow-sm active:scale-95 transition">
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>
+            <span>工具箱</span>
+          </button>
+        </div>
       </div>
     </header>
 
