@@ -19,9 +19,17 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v41';
+const APP_VERSION = 'v42';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v42',
+    date: '2026-12-19',
+    title: '一鍵開新房（隨機專屬房號）',
+    items: [
+      '「共同編輯」新增「一鍵開新房」按鈕，自動沿用目前資料庫網址並隨機產生專屬房號，開新旅遊群組只需輸入團名即可建立並分享邀請連結。'
+    ]
+  },
   {
     version: 'v41',
     date: '2026-12-19',
@@ -2338,9 +2346,12 @@ function openCollabModal() {
         if (profiles.length === 0) return '';
         return `
           <div class="space-y-1.5">
-            <div class="flex items-center justify-between text-xs">
+            <div class="flex items-center justify-between gap-2 text-xs">
               <span class="font-bold text-[var(--t-muted)]">已儲存設定檔（點選切換）</span>
-              <button id="newCloudProfileBtn" type="button" class="font-extrabold text-[var(--t-primary)]">＋ 新增設定</button>
+              <div class="flex items-center gap-2.5 shrink-0">
+                ${collab.cloudCfg?.url ? `<button id="quickNewRoomBtn" type="button" class="font-extrabold text-[var(--t-tint-text)] bg-[var(--t-tint)] px-2.5 py-0.5 rounded-full">一鍵開新房</button>` : ''}
+                <button id="newCloudProfileBtn" type="button" class="font-extrabold text-[var(--t-primary)]">＋ 新增設定</button>
+              </div>
             </div>
             <div class="flex flex-wrap gap-1.5">
               ${profiles.map((p) => {
@@ -2381,7 +2392,10 @@ function openCollabModal() {
       </div>
       <input name="url" type="url" value="${esc(cfg.url)}" placeholder="${cfg.provider === 'firebase' ? 'Firebase 資料庫網址 (https://...firebasedatabase.app)' : 'Supabase Project URL (https://...supabase.co)'}" class="w-full px-3 py-2 ios-input text-sm" />
       <input id="cloudAnonKeyInput" name="anonKey" type="text" value="${esc(cfg.anonKey || '')}" placeholder="Supabase Anon Key" class="w-full px-3 py-2 ios-input text-sm font-mono ${cfg.provider === 'firebase' ? 'hidden' : ''}" />
-      <input name="roomId" type="text" value="${esc(cfg.roomId)}" placeholder="專屬房號（例：wang-jp-2026-8821）" class="w-full px-3 py-2 ios-input text-sm font-mono" />
+      <div class="flex gap-1.5">
+        <input name="roomId" type="text" value="${esc(cfg.roomId)}" placeholder="專屬房號（例：wang-jp-2026-8821）" class="flex-1 min-w-0 px-3 py-2 ios-input text-sm font-mono" />
+        <button id="genRoomIdBtn" type="button" class="px-3 py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)] shrink-0">隨機房號</button>
+      </div>
       <button type="submit" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">${collab.isCloudEnabled() ? '儲存並連線此設定' : '連線並啟用雲端同步'}</button>
       ${collab.isCloudEnabled() ? `
         <div class="pt-2 border-t border-[var(--t-sep)] space-y-2">
@@ -2557,6 +2571,31 @@ function openCollabModal() {
       } catch (_) {
         showToast('邀請連結格式有誤，請重新複製整串連結');
       }
+    };
+  }
+
+  const generateRoomId = () => {
+    const yr = new Date().getFullYear();
+    const rand = Math.random().toString(36).slice(2, 8);
+    return `tabi-${yr}-${rand}`;
+  };
+
+  const genRoomIdBtn = document.getElementById('genRoomIdBtn');
+  if (genRoomIdBtn && cloudForm) {
+    genRoomIdBtn.onclick = () => {
+      cloudForm.roomId.value = generateRoomId();
+      showToast(`已產生房號：${cloudForm.roomId.value}`);
+    };
+  }
+
+  const quickNewRoomBtn = document.getElementById('quickNewRoomBtn');
+  if (quickNewRoomBtn && cloudForm) {
+    quickNewRoomBtn.onclick = () => {
+      cloudForm.profileId.value = '';
+      cloudForm.profileName.value = '';
+      cloudForm.roomId.value = generateRoomId();
+      cloudForm.profileName.focus();
+      showToast('已沿用目前資料庫並產生新房號！請輸入名稱後按「儲存並連線此設定」');
     };
   }
 
