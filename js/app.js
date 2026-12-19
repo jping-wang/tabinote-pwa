@@ -18,9 +18,20 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v38';
+const APP_VERSION = 'v39';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v39',
+    date: '2026-12-19',
+    title: 'UI/UX Pro Max 無障礙、載入回饋與自訂確認卡升級',
+    items: [
+      'P0 無障礙升級：支援系統「減少動態效果」、補齊鍵盤 focus-visible 焦點框、Escape 鍵關閉彈窗、對話框 role="dialog" 與按鈕 aria-label。',
+      'P0 長輩友善字級：將全站 10px/11px 偏小字級全面提升至至少 12px (text-xs)，閱讀更輕鬆。',
+      'P1 載入與色彩一致性：天氣與附近店家加入骨架屏載入動畫，並將硬編碼狀態色收斂為主題語意色。',
+      'P2 自訂確認彈窗：將 8 處原生瀏覽器 confirm() 升級為與 App 主題一致的 iOS 底部確認卡。'
+    ]
+  },
   {
     version: 'v38',
     date: '2026-12-19',
@@ -583,6 +594,33 @@ function showToast(msg, onUndo = null) {
   window._tnToast = setTimeout(() => el.classList.add('hidden'), 2600);
 }
 
+function showConfirmSheet({ title = '請確認', message = '', confirmText = '確定', cancelText = '取消', danger = false } = {}) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById('confirmOverlay');
+    const content = document.getElementById('confirmContent');
+    if (!overlay || !content) { resolve(window.confirm(message || title)); return; }
+    content.innerHTML = `
+      <div class="ios-sheet-handle"></div>
+      <div class="space-y-1.5">
+        <h3 class="text-base font-extrabold text-[var(--t-ink)]">${esc(title)}</h3>
+        <p class="text-sm text-[var(--t-muted)] leading-relaxed whitespace-pre-line">${esc(message)}</p>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <button id="cfCancelBtn" type="button" class="py-3 rounded-2xl bg-[var(--t-bg)] text-[var(--t-ink)] text-sm font-extrabold">${esc(cancelText)}</button>
+        <button id="cfConfirmBtn" type="button" class="py-3 rounded-2xl text-white text-sm font-extrabold ${danger ? 'bg-[var(--t-danger)]' : 'kyoto-btn-primary'}">${esc(confirmText)}</button>
+      </div>
+    `;
+    overlay.classList.remove('hidden');
+    const close = (val) => {
+      overlay.classList.add('hidden');
+      resolve(val);
+    };
+    document.getElementById('cfCancelBtn').onclick = () => close(false);
+    document.getElementById('cfConfirmBtn').onclick = () => close(true);
+    overlay.onclick = (e) => { if (e.target === overlay) close(false); };
+  });
+}
+
 function resolveLocalKeyword(input) {
   const trimmed = (input || '').trim();
   if (!trimmed) return { display: '', local: '' };
@@ -766,14 +804,14 @@ function renderTrips() {
               <button type="button" data-action="switch-trip" data-id="${t.id}" class="text-left flex-1 min-w-0">
                 <div class="flex items-center gap-1.5">
                   <span class="text-base font-extrabold text-[var(--t-ink)] truncate">${tp.flag} ${esc(t.tripTitle)}</span>
-                  ${isCur ? `<span class="shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-[var(--t-primary)] text-white font-bold">目前</span>` : ''}
+                  ${isCur ? `<span class="shrink-0 text-xs px-2 py-0.5 rounded-full bg-[var(--t-primary)] text-white font-bold">目前</span>` : ''}
                 </div>
                 <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">
                   ${t.startDate} ～ ${t.endDate} · ${t.days.length} 天 · ${esc(t.currencyCode || tp.currencyCode)}
                 </div>
               </button>
               ${workspace.trips.length > 1 ? `
-                <button type="button" data-action="delete-trip" data-id="${t.id}" class="shrink-0 p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]" title="刪除旅程">${icon('trash', 16)}</button>
+                <button type="button" aria-label="刪除旅程" data-action="delete-trip" data-id="${t.id}" class="shrink-0 p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]" title="刪除旅程">${icon('trash', 16)}</button>
               ` : ''}
             </div>`;
         }).join('')}
@@ -880,14 +918,14 @@ function renderTrips() {
         const lastExp = Number(localStorage.getItem(LAST_EXPORT_KEY) || 0);
         const needBackupTip = !lastExp || (Date.now() - lastExp > 3 * 24 * 60 * 60 * 1000);
         return `
-          <div class="flex items-center justify-between pt-2 border-t border-[var(--t-sep)] text-[11px] text-[var(--t-muted)]">
+          <div class="flex items-center justify-between pt-2 border-t border-[var(--t-sep)] text-xs text-[var(--t-muted)]">
             <span>本機空間：${st.mb} MB / 5 MB（${st.pct}%）</span>
             <button id="clearTempCacheBtn" type="button" class="font-bold text-[var(--t-primary)]">清除暫存 (${st.cacheKb} KB)</button>
           </div>
           ${needBackupTip ? `
             <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] text-xs font-bold">
               <span>建議定期匯出備份檔存到 iCloud</span>
-              <button id="quickExportJsonBtn" type="button" class="shrink-0 px-2.5 py-1 rounded-lg bg-[var(--t-primary)] text-white text-[11px] font-extrabold">立即備份</button>
+              <button id="quickExportJsonBtn" type="button" class="shrink-0 px-2.5 py-1 rounded-lg bg-[var(--t-primary)] text-white text-xs font-extrabold">立即備份</button>
             </div>
           ` : ''}`;
       })()}
@@ -923,7 +961,7 @@ function renderItinerary() {
         }">
           <div class="font-extrabold flex items-center justify-center gap-1">
             <span>Day ${d.dayNumber}</span>
-            ${idx === todayDayIdx ? `<span class="text-[10px] px-1.5 py-0.2 rounded-full ${idx === ui.selectedDayIdx ? 'bg-white/25 text-white' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'}">今天</span>` : ''}
+            ${idx === todayDayIdx ? `<span class="text-xs px-1.5 py-0.2 rounded-full ${idx === ui.selectedDayIdx ? 'bg-white/25 text-white' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'}">今天</span>` : ''}
           </div>
           <div class="mt-0.5 ${idx === ui.selectedDayIdx ? 'text-white/85' : 'text-[var(--t-muted)]'}">${d.date}(${d.weekday})</div>
         </button>
@@ -957,7 +995,7 @@ function renderItinerary() {
               <span class="text-sm font-extrabold text-[var(--t-ink)]">${esc(primaryCity.name)} <span class="font-mono">${esc(w.temp)}</span></span>
             </div>
             <div class="flex items-center gap-1.5">
-              <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">${esc(day.date)} ${esc(w.sourceLabel || '預報')}</span>
+              <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-bg)] text-[var(--t-muted)]">${esc(day.date)} ${esc(w.sourceLabel || '預報')}</span>
               <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
                 w.rainProb >= 40 ? 'bg-[var(--t-danger-bg)] text-[var(--t-danger)]' : 'bg-[var(--t-tint)] text-[var(--t-tint-text)]'
               }">${w.rainProb >= 40 ? `降雨 ${w.rainProb}% 帶傘` : `降雨 ${w.rainProb}%`}</span>
@@ -967,7 +1005,17 @@ function renderItinerary() {
             ${esc(w.advice)}
           </div>
         </div>
-      ` : `<div class="pt-2 border-t border-[var(--t-sep)] text-xs text-[var(--t-muted)]">載入「${esc(primaryCity.name)}」${esc(day.date)} 天氣中...</div>`}
+      ` : `
+        <div class="pt-2 border-t border-[var(--t-sep)] space-y-2 animate-pulse" aria-label="天氣資料載入中">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <div class="w-7 h-7 rounded-full bg-[var(--t-bg)]"></div>
+              <div class="h-4 w-28 rounded-lg bg-[var(--t-bg)]"></div>
+            </div>
+            <div class="h-5 w-20 rounded-full bg-[var(--t-bg)]"></div>
+          </div>
+          <div class="h-8 w-full rounded-xl bg-[var(--t-bg)]"></div>
+        </div>`}
     </section>
 
     <!-- Timeline Action Bar -->
@@ -1101,12 +1149,12 @@ function renderItinerary() {
                   ${icon('plane', 16)}
                   <span class="font-mono">${esc(fl.flightNo || '航班')}</span>
                   <span class="font-semibold opacity-90">${esc(fl.airline || '')}</span>
-                  ${isNextUp ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-white/25 text-white font-extrabold">下一站</span>` : ''}
+                  ${isNextUp ? `<span class="text-xs px-1.5 py-0.5 rounded-full bg-white/25 text-white font-extrabold">下一站</span>` : ''}
                 </div>
                 <div class="flex items-center gap-2">
                   ${fl.bookingRef ? `<span class="text-xs font-mono px-2 py-0.5 rounded-full bg-white/20">${esc(fl.bookingRef)}</span>` : ''}
                   <button type="button" data-action="toggle-spot-done" data-id="${item.id}" class="w-7 h-7 rounded-full flex items-center justify-center transition ${
-                    item.done ? 'bg-white text-[#1A1A18]' : 'border border-white/60 text-white'
+                    item.done ? 'bg-white text-black' : 'border border-white/60 text-white'
                   }" title="標記完成">${item.done ? icon('check', 15) : ''}</button>
                 </div>
               </div>
@@ -1115,13 +1163,13 @@ function renderItinerary() {
                   <div class="min-w-0">
                     <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(fl.depTime || item.time)}</div>
                     <div class="text-xs font-bold text-[var(--t-ink)] leading-tight break-words">${esc(fl.depAirport || '')}</div>
-                    ${fl.depTerminal ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(fl.depTerminal)}</div>` : ''}
+                    ${fl.depTerminal ? `<div class="text-xs font-semibold text-[var(--t-tint-text)]">${esc(fl.depTerminal)}</div>` : ''}
                   </div>
-                  <div class="text-[var(--t-muted)] flex flex-col items-center">${icon('plane', 18)}<span class="text-[11px] mt-0.5">${esc(item.transport || '直飛')}</span></div>
+                  <div class="text-[var(--t-muted)] flex flex-col items-center">${icon('plane', 18)}<span class="text-xs mt-0.5">${esc(item.transport || '直飛')}</span></div>
                   <div class="min-w-0">
                     <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(fl.arrTime || '--:--')}</div>
                     <div class="text-xs font-bold text-[var(--t-ink)] leading-tight break-words">${esc(fl.arrAirport || '')}</div>
-                    ${fl.arrTerminal ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(fl.arrTerminal)}</div>` : ''}
+                    ${fl.arrTerminal ? `<div class="text-xs font-semibold text-[var(--t-tint-text)]">${esc(fl.arrTerminal)}</div>` : ''}
                   </div>
                 </div>
                 ${item.note ? `<div class="text-xs text-[var(--t-accent-text)] bg-[var(--t-accent-bg)] px-3 py-1.5 rounded-xl">${esc(item.note)}</div>` : ''}
@@ -1154,12 +1202,12 @@ function renderItinerary() {
                   ${icon('train', 16)}
                   <span class="shrink-0 text-xs px-2 py-0.5 rounded-full bg-white/20">${esc(tr.transitType || '交通')}</span>
                   <span class="truncate">${esc(tr.lineName || item.title)}</span>
-                  ${isNextUp ? `<span class="shrink-0 text-[10px] px-1.5 py-0.5 rounded-full bg-white/25 text-white font-extrabold">下一站</span>` : ''}
+                  ${isNextUp ? `<span class="shrink-0 text-xs px-1.5 py-0.5 rounded-full bg-white/25 text-white font-extrabold">下一站</span>` : ''}
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
                   ${tr.seatInfo ? `<span class="text-xs font-mono px-2 py-0.5 rounded-full bg-white/20">${esc(tr.seatInfo)}</span>` : ''}
                   <button type="button" data-action="toggle-spot-done" data-id="${item.id}" class="w-7 h-7 rounded-full flex items-center justify-center transition ${
-                    item.done ? 'bg-white text-[#1A1A18]' : 'border border-white/60 text-white'
+                    item.done ? 'bg-white text-black' : 'border border-white/60 text-white'
                   }" title="標記完成">${item.done ? icon('check', 15) : ''}</button>
                 </div>
               </div>
@@ -1168,13 +1216,13 @@ function renderItinerary() {
                   <div class="min-w-0">
                     <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(tr.depTime || item.time)}</div>
                     <div class="text-xs font-bold text-[var(--t-ink)] leading-tight break-words">${esc(tr.depStation || '')}</div>
-                    ${tr.depPlatform ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(tr.depPlatform)}</div>` : ''}
+                    ${tr.depPlatform ? `<div class="text-xs font-semibold text-[var(--t-tint-text)]">${esc(tr.depPlatform)}</div>` : ''}
                   </div>
-                  <div class="text-[var(--t-muted)] flex flex-col items-center">${icon('train', 18)}<span class="text-[11px] mt-0.5">${esc(item.transport || '乘車')}</span></div>
+                  <div class="text-[var(--t-muted)] flex flex-col items-center">${icon('train', 18)}<span class="text-xs mt-0.5">${esc(item.transport || '乘車')}</span></div>
                   <div class="min-w-0">
                     <div class="text-lg font-extrabold font-mono text-[var(--t-ink)]">${esc(tr.arrTime || '--:--')}</div>
                     <div class="text-xs font-bold text-[var(--t-ink)] leading-tight break-words">${esc(tr.arrStation || '')}</div>
-                    ${tr.arrPlatform ? `<div class="text-[11px] font-semibold text-[var(--t-tint-text)]">${esc(tr.arrPlatform)}</div>` : ''}
+                    ${tr.arrPlatform ? `<div class="text-xs font-semibold text-[var(--t-tint-text)]">${esc(tr.arrPlatform)}</div>` : ''}
                   </div>
                 </div>
                 ${item.note ? `<div class="text-xs text-[var(--t-accent-text)] bg-[var(--t-accent-bg)] px-3 py-1.5 rounded-xl">${esc(item.note)}</div>` : ''}
@@ -1206,7 +1254,7 @@ function renderItinerary() {
                 <div class="flex items-center gap-1.5 text-xs flex-wrap">
                   <span class="font-mono font-extrabold text-[var(--t-tint-text)] bg-[var(--t-tint)] px-2 py-0.5 rounded-full">${esc(item.time)}</span>
                   <span class="font-semibold text-[var(--t-muted)]">${esc(item.category)}</span>
-                  ${isNextUp ? `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-primary)] text-white">下一站</span>` : ''}
+                  ${isNextUp ? `<span class="text-xs font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-primary)] text-white">下一站</span>` : ''}
                 </div>
                 <h3 class="text-base font-extrabold text-[var(--t-ink)] leading-snug mt-1 ${item.done ? 'line-through' : ''}">${esc(item.title)}</h3>
                 ${subLine ? `<p class="text-xs font-medium text-[var(--t-muted)] mt-0.5 line-clamp-2">${esc(subLine)}</p>` : ''}
@@ -1355,7 +1403,7 @@ function renderShopping() {
               <a href="${p0.buildUrl(kw)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs font-bold text-[var(--t-primary)]">${icon('search', 13)}<span>${esc(p0.name)} 查價</span></a>
               <div class="flex items-center gap-1.5">
                 ${priv ? '' : item.bought && !item.transferred ? `<button data-action="transfer-expense" data-id="${item.id}" class="px-3 py-1.5 rounded-xl kyoto-btn-primary text-xs font-extrabold">轉入記帳</button>` : item.transferred ? `<span class="text-xs font-bold text-[var(--t-tint-text)]">已記帳</span>` : ''}
-                <button data-action="delete-shopping" data-id="${item.id}" class="p-1.5 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
+                <button aria-label="刪除商品" data-action="delete-shopping" data-id="${item.id}" class="p-1.5 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
               </div>
             </div>
           </div>`;
@@ -1474,7 +1522,7 @@ function renderExpenses() {
           </select>
           <input id="addExpAmount" name="amount" type="number" step="any" placeholder="輸入金額" required class="col-span-2 px-3 py-2.5 ios-input font-mono font-bold text-sm" />
         </div>
-        <div id="addExpPreview" class="text-[11px] font-mono font-bold text-[var(--t-muted)] px-1 hidden"></div>
+        <div id="addExpPreview" class="text-xs font-mono font-bold text-[var(--t-muted)] px-1 hidden"></div>
         <div class="grid grid-cols-2 gap-2">
           <select name="category" class="px-3 py-2.5 ios-input font-bold text-sm">
             <option>美食</option><option>交通</option><option>購物</option><option>住宿</option><option>門票</option><option>伴手禮</option>
@@ -1537,20 +1585,20 @@ function renderExpenses() {
                 <div class="min-w-0">
                   <div class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(e.title)}</div>
                   <div class="text-xs text-[var(--t-muted)] mt-0.5">${esc(e.date)} · ${esc(e.category)} · ${esc(e.paidBy || '我')}先付</div>
-                  <div class="text-[11px] font-semibold text-[var(--t-tint-text)] mt-0.5 truncate">${esc(splitDesc)}</div>
+                  <div class="text-xs font-semibold text-[var(--t-tint-text)] mt-0.5 truncate">${esc(splitDesc)}</div>
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                   <div class="text-right font-mono">
                     ${e.inputCurrency === 'TWD' ? `
                       <div class="text-sm font-extrabold text-[var(--t-primary)]">台幣 $${fmt(getExpenseTwd(e))}</div>
-                      <div class="text-[11px] text-[var(--t-muted)]">≈ ${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
+                      <div class="text-xs text-[var(--t-muted)]">≈ ${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
                     ` : `
                       <div class="text-sm font-extrabold text-[var(--t-ink)]">${esc(cur.symbol)}${fmt(e.amountJpy)}</div>
-                      <div class="text-[11px] text-[var(--t-muted)]">$${fmt(getExpenseTwd(e))}</div>
+                      <div class="text-xs text-[var(--t-muted)]">$${fmt(getExpenseTwd(e))}</div>
                     `}
                   </div>
                   <button data-action="edit-item" data-type="expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)]">${icon('edit', 14)}</button>
-                  <button data-action="delete-expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
+                  <button aria-label="刪除花費" data-action="delete-expense" data-id="${e.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
                 </div>
               </div>`;
           }).join('')}`;
@@ -1606,8 +1654,8 @@ function renderNearby() {
           }">${icon('mapPin', 13)}<span>${esc(getCityInfo(ck).name)}</span></button>
         `).join('')}
       </div>
-      <button type="button" data-action="toggle-google-key" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-extrabold bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]">
-        <span class="w-2 h-2 rounded-full ${useGoogle ? 'bg-emerald-500' : 'bg-stone-300'}"></span>
+      <button type="button" data-action="toggle-google-key" aria-label="設定 Google 店家 API 金鑰" class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-extrabold bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]">
+        <span class="w-2 h-2 rounded-full ${useGoogle ? 'bg-[var(--t-primary)]' : 'bg-[var(--t-sep)]'}"></span>
         <span>Google</span>
       </button>
     </div>
@@ -1615,7 +1663,7 @@ function renderNearby() {
     ${ui.showGoogleKeyForm ? `
       <form id="googlePlacesKeyForm" class="ios-card p-3.5 space-y-2 border border-[var(--t-primary)]">
         <div class="text-xs font-extrabold text-[var(--t-ink)]">Google Places API (New) 金鑰設定</div>
-        <p class="text-[11px] text-[var(--t-muted)] leading-relaxed">
+        <p class="text-xs text-[var(--t-muted)] leading-relaxed">
           填入後可即時顯示 Google 地圖星等評分與營業狀態；建議在 Google Cloud 後台限制僅允許本網域與 Places API (New)。
         </p>
         <div class="flex gap-2">
@@ -1666,8 +1714,21 @@ function renderNearby() {
     </div>
 
     ${ui.nearbyLoading ? `
-      <div class="ios-card p-6 text-center text-sm font-semibold text-[var(--t-muted)]">
-        正在搜尋「${usingGps ? '目前定位' : esc(cityInfo.name)}」周邊真實店家...
+      <div class="space-y-2.5 animate-pulse" aria-label="搜尋附近店家中">
+        ${[1, 2, 3].map(() => `
+          <div class="ios-card p-3.5 space-y-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="space-y-1.5 flex-1">
+                <div class="h-4 w-2/3 rounded-lg bg-[var(--t-bg)]"></div>
+                <div class="h-3 w-1/2 rounded-lg bg-[var(--t-bg)]"></div>
+              </div>
+              <div class="h-5 w-14 rounded-full bg-[var(--t-bg)]"></div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div class="h-9 rounded-xl bg-[var(--t-bg)]"></div>
+              <div class="h-9 rounded-xl bg-[var(--t-bg)]"></div>
+            </div>
+          </div>`).join('')}
       </div>
     ` : filtered.length === 0 ? `
       <div class="ios-card p-6 text-center text-sm text-[var(--t-muted)]">
@@ -1688,10 +1749,10 @@ function renderNearby() {
                   </div>
                 </div>
                 ${p.openNow === true
-                  ? `<span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">營業中</span>`
+                  ? `<span class="shrink-0 text-xs font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">營業中</span>`
                   : p.openNow === false
-                    ? `<span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-danger-bg)] text-[var(--t-danger)]">已打烊</span>`
-                    : `<span class="shrink-0 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${esc(p.type)}</span>`
+                    ? `<span class="shrink-0 text-xs font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-danger-bg)] text-[var(--t-danger)]">已打烊</span>`
+                    : `<span class="shrink-0 text-xs font-extrabold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${esc(p.type)}</span>`
                 }
               </div>
               <div class="grid grid-cols-2 gap-2">
@@ -1820,7 +1881,7 @@ function openReleaseNotesModal() {
               }">${esc(rel.version)}</span>
               <span class="text-sm font-extrabold text-[var(--t-ink)]">${esc(rel.title)}</span>
             </div>
-            <span class="text-[11px] font-mono text-[var(--t-muted)] shrink-0">${esc(rel.date)}</span>
+            <span class="text-xs font-mono text-[var(--t-muted)] shrink-0">${esc(rel.date)}</span>
           </div>
           <ul class="space-y-1 text-xs text-[var(--t-ink)] leading-relaxed pl-4 list-disc">
             ${rel.items.map((line) => `<li>${esc(line)}</li>`).join('')}
@@ -1890,7 +1951,7 @@ function openManageSpotModal(type, id, idx) {
               <button type="button" data-action="mg-view-photo" data-pidx="${pIdx}" class="block rounded-xl overflow-hidden border border-[var(--t-sep)]">
                 <img src="${src}" class="w-20 h-20 object-cover" />
               </button>
-              <button type="button" data-action="mg-del-photo" data-pidx="${pIdx}" class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-black/80 text-white text-xs font-bold">✕</button>
+              <button type="button" aria-label="移除照片" data-action="mg-del-photo" data-pidx="${pIdx}" class="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-black/80 text-white text-xs font-bold">✕</button>
             </div>
           `).join('')}
         </div>
@@ -2135,7 +2196,7 @@ function openCollabModal() {
     <div class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <span class="text-sm font-extrabold text-[var(--t-ink)]">1. 編輯者身份</span>
-        ${collab.isCloudEnabled() ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] truncate max-w-[55%]">跟隨：${esc(collab.cloudCfg.name)}</span>` : ''}
+        ${collab.isCloudEnabled() ? `<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] truncate max-w-[55%]">跟隨：${esc(collab.cloudCfg.name)}</span>` : ''}
       </div>
       <div class="flex flex-wrap gap-2">
         ${trip.members.map((m) => {
@@ -2146,7 +2207,7 @@ function openCollabModal() {
               isCur ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-bg)] text-[var(--t-ink)]'
             }">
               <button type="button" data-action="switch-user" data-member="${esc(m)}" class="text-sm pl-3.5 ${canRemove ? 'pr-2' : 'pr-3.5'} py-1.5 font-bold">${esc(m)}${isCur ? ' ✓' : ''}</button>
-              ${canRemove ? `<button type="button" data-action="remove-member" data-member="${esc(m)}" class="pr-2.5 pl-1 py-1.5 text-xs font-extrabold opacity-75 hover:opacity-100" title="移除旅伴">✕</button>` : ''}
+              ${canRemove ? `<button type="button" aria-label="移除旅伴" data-action="remove-member" data-member="${esc(m)}" class="pr-2.5 pl-1 py-1.5 text-xs font-extrabold opacity-75 hover:opacity-100" title="移除旅伴">✕</button>` : ''}
             </div>`;
         }).join('')}
       </div>
@@ -2194,7 +2255,7 @@ function openCollabModal() {
                     <button type="button" data-action="switch-cloud-profile" data-id="${esc(p.id)}" class="text-xs font-extrabold pl-3 pr-1.5 py-1.5">
                       ${esc(p.name)} · ${p.provider === 'supabase' ? 'SB' : 'FB'}${isActive ? ' ✓' : ''}
                     </button>
-                    <button type="button" data-action="delete-cloud-profile" data-id="${esc(p.id)}" class="pr-2.5 pl-1 py-1.5 text-[11px] font-extrabold opacity-75 hover:opacity-100" title="刪除設定">✕</button>
+                    <button type="button" aria-label="刪除雲端設定" data-action="delete-cloud-profile" data-id="${esc(p.id)}" class="pr-2.5 pl-1 py-1.5 text-xs font-extrabold opacity-75 hover:opacity-100" title="刪除設定">✕</button>
                   </div>`;
               }).join('')}
             </div>
@@ -2252,7 +2313,7 @@ function openCollabModal() {
         <span class="text-sm font-extrabold text-[var(--t-ink)]">4. 自動備份紀錄（時光機還原）</span>
         <button id="manualSnapshotBtn" type="button" class="text-xs font-extrabold text-[var(--t-primary)]">＋ 立即存快照</button>
       </div>
-      <p class="text-[11px] text-[var(--t-muted)]">系統會在每日編輯、切換雲端或覆蓋匯入前自動備份（保留最近 6 筆，不含照片以節省空間）。</p>
+      <p class="text-xs text-[var(--t-muted)]">系統會在每日編輯、切換雲端或覆蓋匯入前自動備份（保留最近 6 筆，不含照片以節省空間）。</p>
       ${(() => {
         const snaps = collab.getAutoSnapshots();
         if (snaps.length === 0) return `<div class="text-xs text-[var(--t-muted)] py-2">尚無自動備份紀錄。</div>`;
@@ -2264,7 +2325,7 @@ function openCollabModal() {
                 <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--t-bg)]">
                   <div class="min-w-0">
                     <div class="text-xs font-extrabold text-[var(--t-ink)] truncate">${esc(sn.reason)} · ${esc(sn.activeTitle)}</div>
-                    <div class="text-[11px] text-[var(--t-muted)]">${esc(t)} · ${esc(sn.cloudName)}（${sn.tripCount} 趟）</div>
+                    <div class="text-xs text-[var(--t-muted)]">${esc(t)} · ${esc(sn.cloudName)}（${sn.tripCount} 趟）</div>
                   </div>
                   <button type="button" data-action="restore-snapshot" data-id="${esc(sn.id)}" class="shrink-0 px-3 py-1.5 rounded-xl kyoto-btn-primary text-xs font-extrabold">還原</button>
                 </div>`;
@@ -2286,13 +2347,21 @@ function openCollabModal() {
     };
   });
   box.querySelectorAll('[data-action="remove-member"]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       if (trip.members.length <= 1) { showToast('至少需保留 1 位旅伴'); return; }
       const name = btn.dataset.member;
       const idx = trip.members.indexOf(name);
       if (idx < 0) return;
       const usedInExp = trip.expenses.some((e) => e.paidBy === name || (Array.isArray(e.splitBetween) && e.splitBetween.includes(name)));
-      if (usedInExp && !confirm(`「${name}」在記帳中有分帳紀錄，移除後歷史紀錄仍會保留，但不會出現在新記帳選項中。確定移除嗎？`)) return;
+      if (usedInExp) {
+        const ok = await showConfirmSheet({
+          title: `移除旅伴「${name}」`,
+          message: `「${name}」在記帳中有分帳紀錄，移除後歷史紀錄仍會保留，但不會出現在新記帳選項中。確定移除嗎？`,
+          confirmText: '確定移除',
+          danger: true
+        });
+        if (!ok) return;
+      }
       const prevUser = trip.currentUser;
       trip.members.splice(idx, 1);
       if (trip.currentUser === name) trip.currentUser = trip.members[0];
@@ -2427,7 +2496,12 @@ function openCollabModal() {
       const shouldUseCloud =
         localTs === 0 ||
         cloudTs >= localTs ||
-        confirm('這個雲端房號裡已經有行程資料！\n\n按「確定」→ 下載雲端行程（推薦，避免覆蓋旅伴資料）\n按「取消」→ 用本機行程覆蓋雲端');
+        await showConfirmSheet({
+          title: '這個雲端房號已有資料',
+          message: '建議下載雲端行程，避免覆蓋旅伴排好的內容。',
+          confirmText: '下載雲端（推薦）',
+          cancelText: '用本機覆蓋'
+        });
 
       if (shouldUseCloud) {
         collab.createAutoSnapshot('載入雲端行程前備份', workspace);
@@ -2451,7 +2525,12 @@ function openCollabModal() {
       }
     } else if (isSwitch && (workspace.updatedAt || 0) > 0) {
       // Switching to a brand-new empty cloud room: prevent silently copying the previous group's trips!
-      const startFresh = confirm(`「${collab.cloudCfg.name}」雲端目前是空的！\n\n按「確定」→ 建立空白新旅程（不帶入上一組行程，推薦）\n按「取消」→ 沿用畫面目前的行程上傳到這組雲端`);
+      const startFresh = await showConfirmSheet({
+        title: `「${collab.cloudCfg.name}」雲端目前是空的`,
+        message: '請問要建立空白新旅程，還是沿用畫面目前的行程上傳到這組雲端？',
+        confirmText: '建立空白新旅程',
+        cancelText: '沿用目前行程'
+      });
       if (startFresh) {
         workspace = createInitialWorkspaceState();
         workspace.updatedAt = Date.now();
@@ -2509,8 +2588,14 @@ function openCollabModal() {
   });
 
   box.querySelectorAll('[data-action="delete-cloud-profile"]').forEach((btn) => {
-    btn.onclick = () => {
-      if (!confirm('確定要刪除這組雲端設定嗎？')) return;
+    btn.onclick = async () => {
+      const ok = await showConfirmSheet({
+        title: '刪除雲端設定',
+        message: '確定要刪除這組雲端設定檔嗎？（不會刪除雲端上的行程資料）',
+        confirmText: '確定刪除',
+        danger: true
+      });
+      if (!ok) return;
       collab.deleteCloudProfile(btn.dataset.id);
       render();
       openCollabModal();
@@ -2571,7 +2656,13 @@ function openCollabModal() {
   const forcePushCloudBtn = document.getElementById('forcePushCloudBtn');
   if (forcePushCloudBtn) {
     forcePushCloudBtn.onclick = async () => {
-      if (!confirm('確定要用這支手機目前的內容覆蓋雲端嗎？')) return;
+      const ok = await showConfirmSheet({
+        title: '上傳覆蓋雲端',
+        message: '確定要用這支手機目前的內容覆蓋雲端嗎？',
+        confirmText: '確定覆蓋',
+        danger: true
+      });
+      if (!ok) return;
       workspace.updatedAt = Date.now();
       collab.saveLocalOnly(workspace);
       const res = await collab.pushToCloud(workspace);
@@ -2580,8 +2671,14 @@ function openCollabModal() {
   }
   const disconnectCloudBtn = document.getElementById('disconnectCloudBtn');
   if (disconnectCloudBtn) {
-    disconnectCloudBtn.onclick = () => {
-      if (!confirm('暫停後只會存在這支手機，不再自動同步。確定嗎？')) return;
+    disconnectCloudBtn.onclick = async () => {
+      const ok = await showConfirmSheet({
+        title: '暫停雲端同步',
+        message: '暫停後修改只會存在這支手機，不再自動同步。確定嗎？',
+        confirmText: '暫停同步',
+        danger: true
+      });
+      if (!ok) return;
       collab.disconnectCloud();
       render();
       openCollabModal();
@@ -2597,10 +2694,15 @@ function openCollabModal() {
     };
   }
   box.querySelectorAll('[data-action="restore-snapshot"]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       const snap = collab.getAutoSnapshots().find((s) => s.id === btn.dataset.id);
       if (!snap?.state) return;
-      if (!confirm(`確定要還原到「${snap.reason}（${snap.activeTitle}）」嗎？\n目前這支手機上的行程會先被替換。`)) return;
+      const ok = await showConfirmSheet({
+        title: '還原自動備份',
+        message: `確定要還原到「${snap.reason}（${snap.activeTitle}）」嗎？\n目前這支手機上的行程會先自動存快照再替換。`,
+        confirmText: '確定還原'
+      });
+      if (!ok) return;
       collab.createAutoSnapshot('還原快照前備份', workspace);
       workspace = JSON.parse(JSON.stringify(snap.state));
       collab.broadcastAndPersist(workspace);
@@ -2706,11 +2808,11 @@ function openTicketsModal() {
         <div class="ios-card p-3.5 space-y-2">
           <div class="flex items-start justify-between gap-2">
             <div>
-              <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">${esc(tk.category || '票券')}</span>
+              <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">${esc(tk.category || '票券')}</span>
               <div class="text-base font-extrabold text-[var(--t-ink)] mt-1">${esc(tk.title)}</div>
               ${tk.note ? `<div class="text-xs text-[var(--t-muted)] mt-0.5">${esc(tk.note)}</div>` : ''}
             </div>
-            <button type="button" data-action="delete-ticket" data-id="${tk.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
+            <button type="button" aria-label="刪除票券" data-action="delete-ticket" data-id="${tk.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
           </div>
           ${tk.image ? `
             <button type="button" data-action="view-ticket-img" data-id="${tk.id}" class="w-full rounded-xl overflow-hidden border border-[var(--t-sep)] block">
@@ -2827,13 +2929,13 @@ function openEmergencyModal(taxiHotelId = null) {
           <div class="ios-card p-3.5 space-y-2.5">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
-                ${ht.dates ? `<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">${esc(ht.dates)}</span>` : ''}
+                ${ht.dates ? `<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]">${esc(ht.dates)}</span>` : ''}
                 <div class="text-base font-extrabold text-[var(--t-ink)] mt-0.5">${esc(ht.name)}</div>
                 <div class="text-xs font-semibold text-[var(--t-muted)] mt-0.5">${esc(ht.address)}</div>
               </div>
               <div class="flex gap-1 shrink-0">
-                <button type="button" data-action="edit-hotel" data-id="${ht.id}" class="p-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)]">${icon('edit', 14)}</button>
-                <button type="button" data-action="delete-hotel" data-id="${ht.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
+                <button type="button" aria-label="編輯飯店" data-action="edit-hotel" data-id="${ht.id}" class="p-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)]">${icon('edit', 14)}</button>
+                <button type="button" aria-label="刪除飯店" data-action="delete-hotel" data-id="${ht.id}" class="p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 14)}</button>
               </div>
             </div>
             <div class="grid grid-cols-2 gap-2">
@@ -2862,7 +2964,7 @@ function openEmergencyModal(taxiHotelId = null) {
         <a href="tel:${em.num}" class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--t-bg)]">
           <div class="min-w-0">
             <div class="text-xs font-extrabold text-[var(--t-ink)]">${esc(em.label)}</div>
-            <div class="text-[11px] text-[var(--t-muted)]">${esc(em.desc)}</div>
+            <div class="text-xs text-[var(--t-muted)]">${esc(em.desc)}</div>
           </div>
           <span class="shrink-0 px-3 py-1 rounded-full bg-[var(--t-danger)] text-white font-mono text-xs font-extrabold">${esc(em.num)}</span>
         </a>
@@ -2950,7 +3052,7 @@ function openPackingModal() {
                 <input type="checkbox" data-action="toggle-packing" data-id="${item.id}" ${item.packed ? 'checked' : ''} class="w-5 h-5 accent-[var(--t-primary)] shrink-0" />
                 <span class="text-sm font-bold ${item.packed ? 'line-through text-[var(--t-muted)] opacity-60' : 'text-[var(--t-ink)]'}">${esc(item.name)}</span>
               </label>
-              <button type="button" data-action="delete-packing" data-id="${item.id}" class="p-1.5 rounded-lg bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 13)}</button>
+              <button type="button" aria-label="刪除行李項目" data-action="delete-packing" data-id="${item.id}" class="p-1.5 rounded-lg bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${icon('trash', 13)}</button>
             </div>
           `).join('')}
         </section>
@@ -3614,12 +3716,18 @@ function bindDynamicEvents() {
     };
   });
   main.querySelectorAll('[data-action="delete-trip"]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       if (workspace.trips.length <= 1) return;
       const idx = workspace.trips.findIndex((t) => t.id === btn.dataset.id);
       if (idx < 0) return;
       const removed = workspace.trips[idx];
-      if (!confirm(`確定要刪除整趟旅程「${removed.tripTitle}」嗎？`)) return;
+      const ok = await showConfirmSheet({
+        title: `刪除旅程「${removed.tripTitle}」`,
+        message: '刪除後 5 秒內仍可點底部「復原」，確定要刪除這趟旅程嗎？',
+        confirmText: '確定刪除',
+        danger: true
+      });
+      if (!ok) return;
       const prevActiveId = workspace.activeTripId;
       workspace.trips.splice(idx, 1);
       if (workspace.activeTripId === removed.id) { workspace.activeTripId = workspace.trips[0].id; ui.selectedDayIdx = 0; }
@@ -4138,6 +4246,20 @@ document.getElementById('openToolboxBtn').onclick = openToolboxModal;
 
   content.addEventListener('touchend', finishDrag, { passive: true });
   content.addEventListener('touchcancel', finishDrag, { passive: true });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const cf = document.getElementById('confirmOverlay');
+    if (cf && !cf.classList.contains('hidden')) {
+      document.getElementById('cfCancelBtn')?.click();
+      return;
+    }
+    if (!overlay.classList.contains('hidden')) {
+      const closeBtn = document.getElementById('closeModalBtn');
+      if (closeBtn) closeBtn.click();
+      else overlay.classList.add('hidden');
+    }
+  });
 })();
 
 document.getElementById('headerTimeStrip').onclick = () => {
