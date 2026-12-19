@@ -855,6 +855,118 @@ export function getThemePalette(countryCode = 'JP', isNight = false) {
   return isNight ? entry.night : entry.day;
 }
 
+export function getLocalGreeting(countryCode = 'JP', phase = 'day', cityName = '') {
+  const c = cityName ? ` ${cityName}` : '';
+  const map = {
+    JP: { morning: `おはよう${c}`, day: `こんにちは${c}`, sunset: `もうすぐ夕方${c}`, night: `こんばんは${c}` },
+    TW: { morning: `早安${c}`, day: `午安${c}`, sunset: `黃昏時分${c}`, night: `晚安${c}` },
+    KR: { morning: `좋은 아침${c}`, day: `안녕하세요${c}`, sunset: `노을 시간${c}`, night: `편안한 밤${c}` },
+    TH: { morning: `สวัสดีตอนเช้า${c}`, day: `สวัสดี${c}`, sunset: `ยามเย็น${c}`, night: `ราตรีสวัสดิ์${c}` },
+    SG: { morning: `Good morning${c}`, day: `Hello${c}`, sunset: `Golden hour${c}`, night: `Good evening${c}` },
+    EU: { morning: `Bonjour${c}`, day: `Bon après-midi${c}`, sunset: `Heure dorée${c}`, night: `Bonsoir${c}` },
+    US: { morning: `Good morning${c}`, day: `Good afternoon${c}`, sunset: `Golden hour${c}`, night: `Good evening${c}` },
+    OTHER: { morning: `早安${c}`, day: `午安${c}`, sunset: `黃昏時分${c}`, night: `晚安${c}` }
+  };
+  const group = map[countryCode] || map.OTHER;
+  return group[phase] || group.day;
+}
+
+export function getLandmarkWatermarkSvg(countryCode = 'JP') {
+  const svgs = {
+    JP: `<svg viewBox="0 0 210 112" class="w-full h-full" aria-hidden="true">
+      <path fill="currentColor" opacity="0.72" d="M8 112 C34 102 58 68 72 34 L94 34 C108 68 132 102 158 112 Z"/>
+      <path fill="var(--t-card)" opacity="0.92" d="M72 34 L94 34 L103 54 L94 49 L87 56 L80 48 L72 54 L65 50 Z"/>
+      <g fill="currentColor">
+        <path d="M132 42 Q165 34 198 42 L196 48 Q165 42 134 48 Z"/>
+        <rect x="139" y="53" width="52" height="5" rx="2"/>
+        <rect x="145" y="45" width="7" height="67" rx="1.5"/>
+        <rect x="178" y="45" width="7" height="67" rx="1.5"/>
+        <rect x="162.5" y="43" width="5" height="12" rx="1"/>
+      </g>
+    </svg>`,
+    TW: `<svg viewBox="0 0 210 112" class="w-full h-full" aria-hidden="true">
+      <path fill="currentColor" opacity="0.35" d="M0 112 L42 66 L76 86 L122 50 L162 82 L210 64 L210 112 Z"/>
+      <g fill="currentColor">
+        <rect x="155" y="8" width="2.6" height="16"/>
+        <rect x="151" y="22" width="10.6" height="8" rx="1.5"/>
+        <path d="M148 31 h16.6 l2.4 9 h-21.4 Z"/>
+        <path d="M147 41 h18.6 l2.6 9 h-23.8 Z"/>
+        <path d="M146 51 h20.6 l2.6 9 h-25.8 Z"/>
+        <path d="M145 61 h22.6 l2.6 9 h-27.8 Z"/>
+        <path d="M144 71 h24.6 l2.6 9 h-29.8 Z"/>
+        <path d="M142 81 h28.6 l4 31 h-36.6 Z"/>
+      </g>
+      <g fill="currentColor" opacity="0.8">
+        <line x1="88" y1="0" x2="88" y2="26" stroke="currentColor" stroke-width="2"/>
+        <rect x="81" y="25" width="14" height="3.5" rx="1"/>
+        <ellipse cx="88" cy="40" rx="12" ry="13"/>
+        <rect x="82" y="51" width="12" height="3" rx="1"/>
+        <path d="M88 54 v12" stroke="currentColor" stroke-width="2"/>
+      </g>
+    </svg>`,
+    KR: `<svg viewBox="0 0 210 112" class="w-full h-full" aria-hidden="true">
+      <g fill="currentColor" opacity="0.82">
+        <path d="M22 68 Q68 58 92 42 Q116 58 162 68 L154 74 Q92 64 30 74 Z"/>
+        <path d="M40 73 h104 v39 h-104 Z" opacity="0.28"/>
+        <rect x="44" y="73" width="7" height="39"/>
+        <rect x="70" y="73" width="7" height="39"/>
+        <rect x="107" y="73" width="7" height="39"/>
+        <rect x="133" y="73" width="7" height="39"/>
+        <path d="M84 112 v-22 a8 8 0 0 1 16 0 v22 Z" opacity="0.5"/>
+      </g>
+      <g fill="currentColor">
+        <rect x="176" y="6" width="2.4" height="22"/>
+        <path d="M167 34 h20 l-2 11 h-16 Z"/>
+        <rect x="173" y="45" width="8" height="67"/>
+      </g>
+    </svg>`,
+    TH: `<svg viewBox="0 0 210 112" class="w-full h-full" aria-hidden="true">
+      <g fill="currentColor" opacity="0.78">
+        <path d="M72 112 L78 72 L86 58 L90 22 L94 58 L102 72 L108 112 Z"/>
+        <path d="M134 112 L140 62 L148 44 L152 10 L156 44 L164 62 L170 112 Z"/>
+        <rect x="112" y="84" width="18" height="28" opacity="0.45"/>
+        <path d="M36 112 L48 80 L60 112 Z" opacity="0.5"/>
+      </g>
+    </svg>`,
+    SG: `<svg viewBox="0 0 210 112" class="w-full h-full" aria-hidden="true">
+      <g fill="currentColor">
+        <path d="M22 38 Q92 26 172 34 L168 44 Q92 38 26 48 Z"/>
+        <rect x="38" y="45" width="18" height="67" opacity="0.82"/>
+        <rect x="78" y="41" width="18" height="71" opacity="0.82"/>
+        <rect x="118" y="41" width="18" height="71" opacity="0.82"/>
+        <path d="M156 112 v-34 a16 16 0 0 1 32 0 v34 Z" opacity="0.45"/>
+      </g>
+    </svg>`,
+    EU: `<svg viewBox="0 0 210 112" class="w-full h-full" aria-hidden="true">
+      <g fill="currentColor" opacity="0.65">
+        <rect x="30" y="54" width="74" height="9" rx="1"/>
+        <path d="M35 63 h64 v49 h-18 v-24 a14 14 0 0 0 -28 0 v24 h-18 Z"/>
+      </g>
+      <g fill="currentColor">
+        <path d="M161 6 L163 6 L166 42 L176 76 L191 112 L178 112 Q162 84 146 112 L133 112 L148 76 L158 42 Z"/>
+        <rect x="148" y="66" width="28" height="4" rx="1"/>
+        <rect x="154" y="42" width="16" height="3.5" rx="1"/>
+      </g>
+    </svg>`,
+    US: `<svg viewBox="0 0 210 112" class="w-full h-full" aria-hidden="true">
+      <g fill="currentColor">
+        <rect x="28" y="64" width="24" height="48" opacity="0.45"/>
+        <rect x="58" y="48" width="26" height="64" opacity="0.65"/>
+        <rect x="130" y="34" width="24" height="78"/>
+        <rect x="136" y="20" width="12" height="14"/>
+        <rect x="140.5" y="4" width="3" height="17"/>
+        <rect x="162" y="56" width="32" height="56" opacity="0.55"/>
+        <path d="M0 96 Q50 74 102 96 T210 96" fill="none" stroke="currentColor" stroke-width="3" opacity="0.45"/>
+      </g>
+    </svg>`,
+    OTHER: `<svg viewBox="0 0 210 112" class="w-full h-full" aria-hidden="true">
+      <path fill="currentColor" opacity="0.45" d="M0 112 L52 56 L92 86 L138 38 L184 82 L210 66 L210 112 Z"/>
+      <circle cx="164" cy="30" r="14" fill="currentColor" opacity="0.65"/>
+    </svg>`
+  };
+  return svgs[countryCode] || svgs.OTHER;
+}
+
 // Season & Country-aware Packing Checklist
 export function createPackingListForTrip(countryCode = 'JP', startDate = '2026-12-15') {
   const profile = getCountryProfile(countryCode);

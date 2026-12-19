@@ -10,6 +10,7 @@ import {
   createInitialWorkspaceState
 } from './data.js';
 import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd, fetchNearbyPlaces, fetchGoogleNearbyPlaces } from './api.js';
+import { getLocalGreeting, getLandmarkWatermarkSvg } from './countries.js';
 import { CollabEngine, calculateSplitSettlements } from './collab.js';
 import { icon } from './icons.js';
 
@@ -18,9 +19,19 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v39';
+const APP_VERSION = 'v40';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v40',
+    date: '2026-12-19',
+    title: '所在地 × 4 時段 × 天氣情境氛圍引擎',
+    items: [
+      '時間從日／夜 2 段升級為「清晨・白天・黃昏・夜晚」4 時段，頂部毛玻璃與在地問候語隨當地時間柔和切換。',
+      '今日總覽卡加入各國專屬實心層次地標剪影（富士山＋鳥居、台北101＋九份燈籠、韓屋＋南山塔、凱旋門＋鐵塔等 8 組）。',
+      '總覽卡底色與邊框會依晴朗、陰天、雨天、降雪／低溫呈現對應微漸層，並遵守系統「減少動態效果」設定。'
+    ]
+  },
   {
     version: 'v39',
     date: '2026-12-19',
@@ -419,21 +430,89 @@ function getDestinationTimezone() {
   return weatherTz || customTz || profile.timezone || 'Asia/Tokyo';
 }
 
+function getWeatherMood(weather) {
+  if (!weather) return 'cloudy';
+  const cond = String(weather.condition || '');
+  const rain = Number(weather.rainProb || 0);
+  if (cond.includes('雪')) return 'snow';
+  if (cond.includes('雨') || rain >= 50) return 'rain';
+  if (cond.includes('晴')) return 'clear';
+  return 'cloudy';
+}
+
+const PHASE_META = {
+  morning: { badge: '清晨', grad: 'linear-gradient(135deg, rgba(255,232,198,0.46), rgba(214,233,245,0.20))' },
+  day:     { badge: '白天', grad: 'none' },
+  sunset:  { badge: '黃昏', grad: 'linear-gradient(135deg, rgba(255,186,120,0.42), rgba(242,148,148,0.20))' },
+  night:   { badge: '夜晚', grad: 'linear-gradient(135deg, rgba(38,52,82,0.45), rgba(18,22,28,0.20))' }
+};
+
+const WEATHER_AMBIENT = {
+  clear: {
+    gradLight: 'radial-gradient(circle at 92% 10%, rgba(255, 210, 110, 0.28), transparent 56%)',
+    gradDark:  'radial-gradient(circle at 92% 10%, rgba(255, 198, 92, 0.16), transparent 55%)',
+    borderLight: 'rgba(196, 147, 50, 0.30)',
+    borderDark:  'rgba(227, 179, 82, 0.30)'
+  },
+  cloudy: {
+    gradLight: 'linear-gradient(145deg, rgba(160, 168, 176, 0.14), transparent 60%)',
+    gradDark:  'linear-gradient(145deg, rgba(140, 152, 168, 0.12), transparent 60%)',
+    borderLight: 'rgba(110, 118, 126, 0.22)',
+    borderDark:  'rgba(170, 182, 196, 0.20)'
+  },
+  rain: {
+    gradLight: 'linear-gradient(155deg, rgba(78, 122, 164, 0.18), rgba(148, 168, 188, 0.08) 65%)',
+    gradDark:  'linear-gradient(155deg, rgba(84, 134, 186, 0.22), transparent 68%)',
+    borderLight: 'rgba(62, 108, 152, 0.38)',
+    borderDark:  'rgba(110, 164, 222, 0.40)'
+  },
+  snow: {
+    gradLight: 'linear-gradient(155deg, rgba(130, 184, 224, 0.22), rgba(220, 238, 252, 0.18) 68%)',
+    gradDark:  'linear-gradient(155deg, rgba(128, 186, 232, 0.22), transparent 68%)',
+    borderLight: 'rgba(92, 154, 204, 0.44)',
+    borderDark:  'rgba(148, 204, 248, 0.42)'
+  }
+};
+
 function applyDynamicTheme() {
+  const trip = getActiveTrip();
   const profile = getActiveProfile();
   const tz = getDestinationTimezone();
   let localHour = new Date().getHours();
+  let localMin = new Date().getMinutes();
   try {
-    const hStr = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hour12: false }).format(new Date());
-    const parsed = parseInt(hStr, 10);
-    if (!Number.isNaN(parsed)) localHour = parsed % 24;
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: 'numeric', hour12: false }).formatToParts(new Date());
+    const h = parseInt(parts.find((p) => p.type === 'hour')?.value, 10);
+    const m = parseInt(parts.find((p) => p.type === 'minute')?.value, 10);
+    if (!Number.isNaN(h)) localHour = h % 24;
+    if (!Number.isNaN(m)) localMin = m;
   } catch (_) {}
 
-  const autoNight = localHour < 6 || localHour >= 18;
-  const isNight = ui.themeOverride === 'night' ? true : ui.themeOverride === 'day' ? false : autoNight;
+  const totalMin = localHour * 60 + localMin;
+  let autoPhase = 'day';
+  if (totalMin >= 300 && totalMin < 540) autoPhase = 'morning';       // 05:00–08:59
+  else if (totalMin >= 540 && totalMin < 990) autoPhase = 'day';      // 09:00–16:29
+  else if (totalMin >= 990 && totalMin < 1140) autoPhase = 'sunset';  // 16:30–18:59
+  else autoPhase = 'night';                                           // 19:00–04:59
+
+  const phase = ui.themeOverride === 'night' ? 'night' : ui.themeOverride === 'day' ? 'day' : autoPhase;
+  const isNight = phase === 'night';
   const pal = getThemePalette(profile.code, isNight);
 
-  const rootStyle = document.documentElement.style;
+  const day = trip?.days?.[ui.selectedDayIdx];
+  const fallbackCity = Object.keys(profile.cities)[0] || 'tokyo';
+  const cityKey = day?.cities?.includes(ui.selectedWeatherCityKey) ? ui.selectedWeatherCityKey : (day?.cities?.[0] || fallbackCity);
+  const weather = ui.weatherByCity[`${profile.code}_${cityKey}_${day?.isoDate || 'today'}`];
+  const mood = getWeatherMood(weather);
+  const wAmb = WEATHER_AMBIENT[mood] || WEATHER_AMBIENT.cloudy;
+  const pMeta = PHASE_META[phase] || PHASE_META.day;
+
+  const root = document.documentElement;
+  root.dataset.country = profile.code;
+  root.dataset.timePhase = phase;
+  root.dataset.weather = mood;
+
+  const rootStyle = root.style;
   rootStyle.colorScheme = pal.scheme;
   rootStyle.setProperty('--t-outer', pal.outerBg);
   rootStyle.setProperty('--t-bg', pal.bg);
@@ -453,10 +532,14 @@ function applyDynamicTheme() {
   rootStyle.setProperty('--t-muted', pal.muted);
   rootStyle.setProperty('--t-input-bg', pal.inputBg);
   rootStyle.setProperty('--t-sep', pal.sep);
+  rootStyle.setProperty('--phase-header-grad', pMeta.grad);
+  rootStyle.setProperty('--weather-card-grad', isNight ? wAmb.gradDark : wAmb.gradLight);
+  rootStyle.setProperty('--weather-border', isNight ? wAmb.borderDark : wAmb.borderLight);
+  rootStyle.setProperty('--wm-opacity', isNight ? '0.17' : '0.13');
 
   const meta = document.getElementById('themeColorMeta');
   if (meta) meta.setAttribute('content', pal.bg);
-  return { pal, isNight, tz };
+  return { pal, isNight, tz, phase };
 }
 
 function updateHeaderClock() {
@@ -968,9 +1051,10 @@ function renderItinerary() {
       `).join('')}
     </div>
 
-    <!-- Unified Today Overview Card (Cities + Weather + Full Route in 1 clean card) -->
-    <section class="ios-card p-3.5 space-y-2.5">
-      <div class="flex items-center justify-between gap-2">
+    <!-- Ambient Today Overview Card (Cities + Landmark Watermark + Weather + Route) -->
+    <section class="ambient-hero-card p-3.5 space-y-2.5">
+      <div class="ambient-hero-wm">${getLandmarkWatermarkSvg(profile.code)}</div>
+      <div class="relative z-10 flex items-center justify-between gap-2">
         <div class="flex items-center gap-1.5 flex-wrap min-w-0">
           ${dayCityKeys.map((ck) => {
             const info = getCityInfo(ck);
@@ -988,10 +1072,10 @@ function renderItinerary() {
       </div>
 
       ${w ? `
-        <div class="pt-2 border-t border-[var(--t-sep)] space-y-1.5">
+        <div class="relative z-10 pt-2 border-t border-[var(--t-sep)] space-y-1.5">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-2">
-              <span class="text-2xl leading-none">${w.icon}</span>
+              <span class="text-2xl leading-none weather-icon-float">${w.icon}</span>
               <span class="text-sm font-extrabold text-[var(--t-ink)]">${esc(primaryCity.name)} <span class="font-mono">${esc(w.temp)}</span></span>
             </div>
             <div class="flex items-center gap-1.5">
@@ -1006,7 +1090,7 @@ function renderItinerary() {
           </div>
         </div>
       ` : `
-        <div class="pt-2 border-t border-[var(--t-sep)] space-y-2 animate-pulse" aria-label="天氣資料載入中">
+        <div class="relative z-10 pt-2 border-t border-[var(--t-sep)] space-y-2 animate-pulse" aria-label="天氣資料載入中">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <div class="w-7 h-7 rounded-full bg-[var(--t-bg)]"></div>
@@ -3653,8 +3737,13 @@ function render() {
   const profile = getActiveProfile();
 
   const statusText = getTripStatusText(trip);
+  const { phase } = applyDynamicTheme();
+  const activeDay = trip.days[ui.selectedDayIdx];
+  const activeCityKey = activeDay?.cities?.includes(ui.selectedWeatherCityKey) ? ui.selectedWeatherCityKey : activeDay?.cities?.[0];
+  const activeCityName = activeCityKey ? getCityInfo(activeCityKey).name : '';
+  const greeting = getLocalGreeting(profile.code, phase, activeCityName);
   document.getElementById('headerTripTitle').textContent = `${profile.flag} ${trip.tripTitle}`;
-  document.getElementById('headerDateRange').textContent = `${formatShortRange(trip.startDate, trip.endDate)}（共 ${trip.days.length} 天）${statusText ? ` · ${statusText}` : ''}`;
+  document.getElementById('headerDateRange').textContent = `${greeting}${statusText ? ` · ${statusText}` : ` · ${formatShortRange(trip.startDate, trip.endDate)}`}`;
   const cloudDot = document.getElementById('headerCloudDot');
   if (cloudDot) cloudDot.classList.toggle('hidden', !collab.isCloudEnabled());
   updateHeaderClock();

@@ -19,6 +19,10 @@
   --t-muted: #57544E;
   --t-input-bg: #F5F2EC;
   --t-sep: rgba(26, 26, 24, 0.12);
+  --phase-header-grad: none;
+  --weather-card-grad: none;
+  --weather-border: var(--t-sep);
+  --wm-opacity: 0.12;
 }
 
 html {
@@ -53,11 +57,45 @@ body {
 
 .ios-glass-top {
   background-color: var(--t-glass-top);
+  background-image: var(--phase-header-grad);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid var(--t-sep);
   padding-top: max(0.75rem, env(safe-area-inset-top));
+  transition: background-color 0.35s ease, background-image 0.4s ease, border-color 0.35s ease;
+}
+
+.ambient-hero-card {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--t-card);
+  background-image: var(--weather-card-grad);
+  border: 1.5px solid var(--weather-border);
+  border-radius: 20px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
   transition: background-color 0.35s ease, border-color 0.35s ease;
+}
+
+.ambient-hero-wm {
+  position: absolute;
+  right: 6px;
+  bottom: -2px;
+  width: 196px;
+  height: 112px;
+  color: var(--t-primary);
+  opacity: var(--wm-opacity);
+  pointer-events: none;
+  transition: opacity 0.4s ease, color 0.35s ease;
+}
+
+@keyframes weatherFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+
+.weather-icon-float {
+  display: inline-block;
+  animation: weatherFloat 3.4s ease-in-out infinite;
 }
 
 .ios-floating-tabbar {
