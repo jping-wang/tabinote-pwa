@@ -1,4 +1,4 @@
-// Multi-Country Travel Profiles for TabiNote PWA (JP, KR, TH, SG, EU, US, OTHER)
+// Multi-Country Travel Profiles for TabiNote PWA (JP, TW, KR, TH, SG, EU, US, OTHER)
 
 const EN_PHRASE_CARDS = [
   { id: 'en-1', category: '購物結帳', zh: '請問可以退稅嗎？', local: 'Is tax-free / VAT refund available?', reading: '稅金退稅詢問' },
@@ -134,6 +134,98 @@ export const COUNTRY_PROFILES = {
         { id: 'n12', name: '一蘭拉麵 道頓堀店本館', type: '餐廳', distance: '220m', walkMin: 3, rating: 4.3, price: '¥1,000–1,500', openNow: true, tag: '24小時營業' },
         { id: 'n13', name: '唐吉訶德 道頓堀店', type: '藥妝', distance: '180m', walkMin: 2, rating: 4.2, price: '滿 ¥5,000 免稅', openNow: true, tag: '摩天輪地標' },
         { id: 'n14', name: '心齋橋筋商店街', type: '景點', distance: '310m', walkMin: 4, rating: 4.5, price: '逛街購物', openNow: true, tag: '雨天備案' }
+      ]
+    }
+  },
+
+  TW: {
+    code: 'TW',
+    flag: '🇹🇼',
+    name: '台灣',
+    mapQuery: '台灣',
+    timezone: 'Asia/Taipei',
+    currencyCode: 'TWD',
+    currencySymbol: 'NT$',
+    currencyName: '台幣',
+    defaultRateTwd: 1,
+    defaultBudget: 30000,
+    defaultConvAmount: 500,
+    taxFreeThreshold: 0,
+    taxFreeRate: 0,
+    speechLang: 'zh-TW',
+    phraseLabel: '常用卡',
+    phraseTitle: '大字常用溝通卡',
+    taxiHeaderLocal: '司機先生，\n請載我到這個地址',
+    taxiHeaderZh: '司機先生，請載我到這間飯店',
+    taxiSpoken: (name, addr) => `司機先生，麻煩載我到${name}，地址是${addr}，謝謝。`,
+    isTropical: false,
+    extraNavEngine: null,
+    paymentOptions: ['現金', '信用卡', 'LINE Pay / 街口', '悠遊卡 / 一卡通'],
+    travelTips: {
+      voltage: '110V 兩孔扁插（台灣標準規格）',
+      tipping: '無小費文化（部分餐廳另收 10% 服務費）',
+      localTip: '悠遊卡／一卡通可搭台鐵、捷運、公車與超商付款；搭高鐵建議提前訂早鳥票。'
+    },
+    cities: {
+      taipei: { name: '台北', lat: 25.0330, lng: 121.5654, query: 'Taipei' },
+      newtaipei: { name: '新北九份', lat: 25.1098, lng: 121.8452, query: 'Jiufen New Taipei' },
+      taoyuan: { name: '桃園', lat: 24.9936, lng: 121.3010, query: 'Taoyuan' },
+      hsinchu: { name: '新竹', lat: 24.8138, lng: 120.9675, query: 'Hsinchu' },
+      taichung: { name: '台中', lat: 24.1477, lng: 120.6736, query: 'Taichung' },
+      nantou: { name: '日月潭', lat: 23.8576, lng: 120.9159, query: 'Sun Moon Lake Nantou' },
+      chiayi: { name: '嘉義阿里山', lat: 23.4801, lng: 120.4491, query: 'Chiayi' },
+      tainan: { name: '台南', lat: 22.9997, lng: 120.2270, query: 'Tainan' },
+      kaohsiung: { name: '高雄', lat: 22.6273, lng: 120.3014, query: 'Kaohsiung' },
+      pingtung: { name: '墾丁', lat: 21.9462, lng: 120.7985, query: 'Kenting Pingtung' },
+      yilan: { name: '宜蘭', lat: 24.7021, lng: 121.7378, query: 'Yilan' },
+      hualien: { name: '花蓮', lat: 23.9872, lng: 121.6016, query: 'Hualien' },
+      taitung: { name: '台東', lat: 22.7972, lng: 121.0714, query: 'Taitung' },
+      penghu: { name: '澎湖', lat: 23.5711, lng: 119.5793, query: 'Penghu' }
+    },
+    pricePlatforms: [
+      { id: 'momo', name: 'momo 購物網', desc: '台灣常見網購比價與門市價參考', buildUrl: (q) => `https://www.momoshop.com.tw/search/searchShop.jsp?keyword=${encodeURIComponent(q)}` },
+      { id: 'pchome', name: 'PChome 24h', desc: '3C 與日用品台灣市價查詢', buildUrl: (q) => `https://ecshweb.pchome.com.tw/search/v3.3/?q=${encodeURIComponent(q)}` },
+      { id: 'shopee', name: '蝦皮購物', desc: '台灣在地賣家價格與評論', buildUrl: (q) => `https://shopee.tw/search?keyword=${encodeURIComponent(q)}` },
+      { id: 'google', name: 'Google 購物 (台灣)', desc: '跨通路即時商品比價', buildUrl: (q) => `https://www.google.com.tw/search?tbm=shop&hl=zh-TW&gl=tw&q=${encodeURIComponent(q)}` }
+    ],
+    quickKeywords: [
+      { zh: '微熱山丘鳳梨酥', local: '微熱山丘 鳳梨酥', category: '伴手禮', refPrice: 500 },
+      { zh: '佳德鳳梨酥', local: '佳德 鳳梨酥', category: '伴手禮', refPrice: 420 },
+      { zh: '阿里山高山茶', local: '阿里山 高山烏龍茶', category: '伴手禮', refPrice: 800 },
+      { zh: '防蚊液', local: '防蚊液 派卡瑞丁', category: '藥妝', refPrice: 350 },
+      { zh: '行動電源', local: '行動電源 快充', category: '3C', refPrice: 990 },
+      { zh: '悠遊卡', local: '悠遊卡 造型', category: '交通', refPrice: 150 }
+    ],
+    phrases: [
+      { id: 'tw-1', category: '餐廳點餐', zh: '飲料請少糖、少冰', local: '不好意思，飲料請幫我做微糖少冰，謝謝', reading: '大字出示點餐' },
+      { id: 'tw-2', category: '餐廳點餐', zh: '長輩牙口不好，麻煩煮軟一點', local: '請問可以煮軟爛一點嗎？我們有長輩同行，謝謝', reading: '大字出示需求' },
+      { id: 'tw-3', category: '餐廳點餐', zh: '我們有吃素，不加肉類與蔥蒜', local: '請問有提供素食嗎？（蛋奶素／全素）', reading: '素食詢問' },
+      { id: 'tw-4', category: '購物結帳', zh: '發票請刷手機載具', local: '請問可以刷載具或統編嗎？', reading: '結帳提示' },
+      { id: 'tw-5', category: '交通問路', zh: '請問洗手間在哪裡？', local: '不好意思，請問洗手間／電梯在哪裡？', reading: '問路協助' },
+      { id: 'tw-6', category: '緊急求助', zh: '我和家人走散了，請幫我聯絡', local: '不好意思，我和家人走散了，可以幫我撥打電話嗎？', reading: '緊急求助' }
+    ],
+    emergencyNumbers: [
+      { icon: '🚔', label: '台灣報警電話', num: '110', desc: '報案、交通事故、遺失物協尋' },
+      { icon: '🚑', label: '救護車／火警', num: '119', desc: '緊急就醫、救護協助' },
+      { icon: '📞', label: '觀光署 24 小時旅遊諮詢', num: '0800-011-765', desc: '全台免費旅遊諮詢與急難協助' },
+      { icon: '🏥', label: '市民服務專線', num: '1999', desc: '各縣市交通／公共服務諮詢' }
+    ],
+    defaultTickets: [
+      { id: 'tk-thsr', title: '台灣高鐵 T Express 車票 QR', category: '交通票券', note: '進站時感應閘門 QR Code', image: '' },
+      { id: 'tk-hotel', title: '住宿訂房確認單截圖', category: '住宿確認', note: '入住時出示證件與訂房編號', image: '' }
+    ],
+    defaultHotel: { name: '台北凱撒大飯店', jpName: '台北凱撒大飯店', address: '台北市中正區忠孝西路一段38號', phone: '02-2311-5151' },
+    defaultArrAirport: 'TSA 台北松山',
+    nearbyQuickSearches: [
+      { label: '🍜 找附近在地小吃', q: '小吃 餐廳' },
+      { label: '💊 找附近藥局屈臣氏', q: '藥局 屈臣氏' },
+      { label: '☕ 找附近咖啡休息', q: '咖啡廳' },
+      { label: '🏪 找附近超商超市', q: '7-11 全家' }
+    ],
+    nearbyPresets: {
+      taipei: [
+        { id: 'tw-n1', name: '阜杭豆漿（善導寺站）', type: '餐廳', distance: '350m', walkMin: 5, rating: 4.3, price: 'NT$80–150', openNow: true, tag: '經典早餐' },
+        { id: 'tw-n2', name: '興波咖啡 Simple Kaffa', type: '咖啡', distance: '450m', walkMin: 6, rating: 4.6, price: 'NT$180–300', openNow: true, tag: '冠軍咖啡' }
       ]
     }
   },
@@ -624,6 +716,28 @@ export const COUNTRY_THEMES = {
       ink: '#F5F2EB', muted: '#B8B4A9', inputBg: '#1B201C', sep: 'rgba(245, 242, 235, 0.14)'
     }
   },
+  TW: {
+    day: {
+      name: '玉山茶青・日間',
+      scheme: 'light',
+      outerBg: '#DCE3DE', bg: '#EBF0EC', card: '#FFFFFF',
+      glassTop: 'rgba(235, 240, 236, 0.90)', floatingBar: 'rgba(255, 255, 255, 0.90)',
+      primary: '#2B6E63', deep: '#1C4E46', tint: '#E2F1EE', tintText: '#1C4E46',
+      accentBg: '#FCF2DC', accentText: '#573D0B', accentBorder: 'rgba(199, 145, 42, 0.45)',
+      danger: '#A62D24', dangerBg: '#FCEBEA',
+      ink: '#161C1A', muted: '#4F5D59', inputBg: '#F4F7F5', sep: 'rgba(22, 28, 26, 0.12)'
+    },
+    night: {
+      name: '九份燈火・夜間',
+      scheme: 'dark',
+      outerBg: '#0E1312', bg: '#151C1B', card: '#1E2827',
+      glassTop: 'rgba(21, 28, 27, 0.90)', floatingBar: 'rgba(30, 40, 39, 0.92)',
+      primary: '#4FB0A0', deep: '#2B6E63', tint: '#213B37', tintText: '#BCECE3',
+      accentBg: '#362A18', accentText: '#F7D89C', accentBorder: 'rgba(227, 169, 64, 0.45)',
+      danger: '#F27C75', dangerBg: '#3B2020',
+      ink: '#EFF5F3', muted: '#A9BDB8', inputBg: '#192221', sep: 'rgba(239, 245, 243, 0.14)'
+    }
+  },
   KR: {
     day: {
       name: '韓紙青瓷・日間',
@@ -747,19 +861,27 @@ export function createPackingListForTrip(countryCode = 'JP', startDate = '2026-1
   const month = startDate ? Number(startDate.split('-')[1]) : 12;
   const isWarmSeason = profile.isTropical || (month >= 5 && month <= 9);
 
-  const items = [
-    { id: 'pk-1', category: '證件與金錢', name: '護照（確認效期滿 6 個月）', packed: false },
-    {
-      id: 'pk-2',
-      category: '證件與金錢',
-      name: countryCode === 'JP' ? 'Visit Japan Web 入境 QR Code 截圖' : countryCode === 'US' ? 'ESTA 電子授權與飯店確認單' : '入境電子申報／簽證與訂房截圖',
-      packed: false
-    },
-    { id: 'pk-3', category: '證件與金錢', name: `${profile.currencyName}現金＆信用卡（開通海外刷卡）`, packed: false },
-    { id: 'pk-4', category: '網路與 3C', name: `${profile.name}網卡／eSIM 設定資訊`, packed: false },
-    { id: 'pk-5', category: '網路與 3C', name: '行動電源（放隨身行李，不可託運）', packed: false },
-    { id: 'pk-6', category: '網路與 3C', name: '手機充電線＆充電器', packed: false }
-  ];
+  const items = countryCode === 'TW'
+    ? [
+        { id: 'pk-1', category: '證件與金錢', name: '身分證、健保卡（及敬老／愛心卡）', packed: false },
+        { id: 'pk-2', category: '證件與金錢', name: '高鐵／台鐵車票與訂房確認截圖', packed: false },
+        { id: 'pk-3', category: '證件與金錢', name: '台幣現金、信用卡＆悠遊卡／一卡通', packed: false },
+        { id: 'pk-5', category: '網路與 3C', name: '行動電源', packed: false },
+        { id: 'pk-6', category: '網路與 3C', name: '手機充電線＆充電器', packed: false }
+      ]
+    : [
+        { id: 'pk-1', category: '證件與金錢', name: '護照（確認效期滿 6 個月）', packed: false },
+        {
+          id: 'pk-2',
+          category: '證件與金錢',
+          name: countryCode === 'JP' ? 'Visit Japan Web 入境 QR Code 截圖' : countryCode === 'US' ? 'ESTA 電子授權與飯店確認單' : '入境電子申報／簽證與訂房截圖',
+          packed: false
+        },
+        { id: 'pk-3', category: '證件與金錢', name: `${profile.currencyName}現金＆信用卡（開通海外刷卡）`, packed: false },
+        { id: 'pk-4', category: '網路與 3C', name: `${profile.name}網卡／eSIM 設定資訊`, packed: false },
+        { id: 'pk-5', category: '網路與 3C', name: '行動電源（放隨身行李，不可託運）', packed: false },
+        { id: 'pk-6', category: '網路與 3C', name: '手機充電線＆充電器', packed: false }
+      ];
 
   if (['KR', 'SG', 'EU', 'OTHER'].includes(countryCode)) {
     items.push({ id: 'pk-plug', category: '網路與 3C', name: `轉接頭（${profile.travelTips.voltage.split('（')[0]}）`, packed: false });

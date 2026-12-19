@@ -18,9 +18,18 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v37';
+const APP_VERSION = 'v38';
 
 const RELEASE_NOTES = [
+  {
+    version: 'v38',
+    date: '2026-12-19',
+    title: '旅程國家選項加入「台灣」',
+    items: [
+      '「建立新旅程」國家選單新增「🇹🇼 台灣」，內建 14 個台灣旅遊城市與離島、玉山茶青／九份燈火日夜主題配色。',
+      '提供台幣 (NT$)、悠遊卡／行動支付選項、高鐵台鐵票券、台灣 110/119/1999 緊急電話與國旅專用行李清單。'
+    ]
+  },
   {
     version: 'v37',
     date: '2026-12-13',
