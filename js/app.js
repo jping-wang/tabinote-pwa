@@ -12,6 +12,7 @@ import {
 import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd, fetchNearbyPlaces, fetchGoogleNearbyPlaces } from './api.js';
 import { getLocalGreeting, getLandmarkWatermarkSvg } from './countries.js';
 import { CollabEngine, calculateSplitSettlements } from './collab.js';
+import { FirebaseCloudEngine } from './firebase-cloud.js';
 import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
@@ -19,7 +20,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v43';
+const APP_VERSION = 'v44';
 
 const RELEASE_NOTES = [
   {
@@ -320,6 +321,30 @@ const collab = new CollabEngine(createInitialWorkspaceState, (incomingState, not
   render();
   if (notice) showToast(notice);
 });
+
+const fsCloud = new FirebaseCloudEngine();
+let pendingFsInvite = fsCloud.parseInviteHash();
+if (pendingFsInvite) {
+  try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) {}
+}
+
+function startFirestoreSubscription(roomId) {
+  if (!roomId || !fsCloud.isSignedIn()) return;
+  fsCloud.subscribeRoom(roomId, (assembled, notice) => {
+    const prevTrip = getActiveTrip();
+    const prevUser = prevTrip?.currentUser;
+    workspace = assembled;
+    const nextTrip = getActiveTrip();
+    if (nextTrip && prevUser && nextTrip.members?.includes(prevUser)) {
+      nextTrip.currentUser = prevUser;
+    }
+    collab.saveLocalOnly(workspace);
+    clampSelectedDay();
+    render();
+    ensureWeatherForSelectedDay();
+    if (notice) showToast(notice);
+  });
+}
 
 const loaded = collab.loadState();
 workspace = loaded.state;
@@ -638,6 +663,11 @@ function persistShop() {
 
 function persist() {
   const ok = collab.broadcastAndPersist(workspace);
+  if (fsCloud.isActive()) {
+    fsCloud.pushWorkspace(workspace).catch((err) => {
+      console.warn('Firestore push failed:', err);
+    });
+  }
   render();
   if (!ok) showToast('瀏覽器儲存空間已滿，建議刪除部分舊照片');
 }
@@ -2332,6 +2362,80 @@ function openCollabModal() {
       <button id="closeModalBtn" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">完成</button>
     </div>
 
+    <div class="ios-card p-4 space-y-3 border border-[var(--t-primary)]/30">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">0. Google 登入 × Firestore 即時同步</span>
+        <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
+          fsCloud.isActive()
+            ? (fsCloud.connected ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)]' : 'bg-[var(--t-bg)] text-[var(--t-primary)]')
+            : 'bg-[var(--t-bg)] text-[var(--t-muted)]'
+        }">${
+          fsCloud.isActive()
+            ? (fsCloud.connected ? '即時同步中' : '連線中')
+            : (fsCloud.isSignedIn() ? '已登入' : '推薦')
+        }</span>
+      </div>
+
+      ${!fsCloud.isSignedIn() ? `
+        ${pendingFsInvite ? `<div class="p-2.5 rounded-xl bg-[var(--t-tint)] text-xs font-bold text-[var(--t-tint-text)]">偵測到群組邀請連結！登入 Google 帳號後即可自動加入。</div>` : ''}
+        <p class="text-xs text-[var(--t-muted)] leading-relaxed">
+          登入後即可使用 <strong>Cloud Firestore</strong> 結構化即時同步與安全權限控管（只有群組成員可讀寫）；未登入仍可純本機離線使用。
+        </p>
+        <button id="fsGoogleSignInBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">使用 Google 帳號登入</button>
+      ` : `
+        <div class="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[var(--t-bg)]">
+          <div class="flex items-center gap-2.5 min-w-0">
+            ${fsCloud.user.photoURL
+              ? `<img src="${esc(fsCloud.user.photoURL)}" alt="" class="w-9 h-9 rounded-full object-cover shrink-0 border border-[var(--t-sep)]" referrerpolicy="no-referrer" />`
+              : `<div class="w-9 h-9 rounded-full bg-[var(--t-primary)] text-white flex items-center justify-center text-sm font-extrabold shrink-0">${esc(fsCloud.getDisplayName().slice(0, 1))}</div>`}
+            <div class="min-w-0">
+              <div class="text-sm font-extrabold text-[var(--t-ink)] truncate">${esc(fsCloud.getDisplayName())}</div>
+              <div class="text-xs text-[var(--t-muted)] truncate">${esc(fsCloud.user.email || '')}</div>
+            </div>
+          </div>
+          <button id="fsSignOutBtn" type="button" class="shrink-0 text-xs font-bold px-3 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-danger)]">登出</button>
+        </div>
+
+        ${(() => {
+          const rooms = fsCloud.rooms || [];
+          if (rooms.length === 0) return `<p class="text-xs text-[var(--t-muted)]">尚未加入任何 Firestore 群組，請建立新群組（會自動匯入目前行程）或貼上邀請連結。</p>`;
+          return `
+            <div class="space-y-1.5">
+              <div class="text-xs font-bold text-[var(--t-muted)]">我的旅遊群組（點選切換）</div>
+              <div class="space-y-1.5">
+                ${rooms.map((rm) => {
+                  const isActive = rm.id === fsCloud.activeRoomId;
+                  const memberCount = Array.isArray(rm.memberUids) ? rm.memberUids.length : 1;
+                  const isOwner = rm.ownerUid === fsCloud.user.uid;
+                  return `
+                    <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl ${isActive ? 'bg-[var(--t-tint)] border border-[var(--t-primary)]/40' : 'bg-[var(--t-bg)]'}">
+                      <button type="button" data-action="fs-switch-room" data-room-id="${esc(rm.id)}" class="flex-1 text-left min-w-0">
+                        <div class="text-xs font-extrabold text-[var(--t-ink)] truncate">${esc(rm.name)}${isActive ? ' · 使用中 ✓' : ''}</div>
+                        <div class="text-xs text-[var(--t-muted)]">${memberCount} 位成員 · ${isOwner ? '建立者' : '成員'}</div>
+                      </button>
+                      <div class="flex items-center gap-1 shrink-0">
+                        ${isActive ? `<button type="button" data-action="fs-copy-invite" data-room-id="${esc(rm.id)}" class="text-xs font-extrabold px-2.5 py-1.5 rounded-lg kyoto-btn-primary">邀請</button>` : ''}
+                        <button type="button" data-action="fs-leave-room" data-room-id="${esc(rm.id)}" class="text-xs font-bold px-2 py-1.5 rounded-lg bg-[var(--t-danger-bg)] text-[var(--t-danger)]">${isOwner ? '刪除' : '退出'}</button>
+                      </div>
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>`;
+        })()}
+
+        <form id="fsCreateRoomForm" class="flex gap-1.5">
+          <input name="roomName" type="text" placeholder="新群組名稱（匯入目前行程）" required class="flex-1 min-w-0 px-3 py-2 ios-input text-xs font-semibold" />
+          <button type="submit" class="px-3 py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold shrink-0">建立群組</button>
+        </form>
+
+        <div class="flex gap-1.5">
+          <input id="fsPasteInviteInput" type="text" placeholder="貼上邀請連結（含 #fsroom=...）" class="flex-1 min-w-0 px-3 py-2 ios-input text-xs" />
+          <button id="fsJoinInviteBtn" type="button" class="px-3 py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)] shrink-0">加入</button>
+        </div>
+        ${fsCloud.lastError ? `<div class="text-xs font-bold text-[var(--t-danger)]">${esc(fsCloud.lastError)}</div>` : ''}
+      `}
+    </div>
+
     <div class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <span class="text-sm font-extrabold text-[var(--t-ink)]">1. 編輯者身份</span>
@@ -2483,6 +2587,138 @@ function openCollabModal() {
   modal.classList.remove('hidden');
   document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
   modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+
+  const fsSignInBtn = document.getElementById('fsGoogleSignInBtn');
+  if (fsSignInBtn) {
+    fsSignInBtn.onclick = async () => {
+      fsSignInBtn.disabled = true;
+      fsSignInBtn.textContent = '登入中...';
+      try {
+        await fsCloud.signInWithGoogle();
+        showToast(`歡迎回來，${fsCloud.getDisplayName()}！`);
+      } catch (err) {
+        console.warn('Google sign-in failed:', err);
+        showToast(err?.code === 'auth/popup-blocked'
+          ? '登入視窗被瀏覽器封鎖，請允許彈出視窗後再試'
+          : 'Google 登入失敗或已取消');
+        fsSignInBtn.disabled = false;
+        fsSignInBtn.textContent = '使用 Google 帳號登入';
+      }
+    };
+  }
+
+  const fsSignOutBtn = document.getElementById('fsSignOutBtn');
+  if (fsSignOutBtn) {
+    fsSignOutBtn.onclick = async () => {
+      try {
+        await fsCloud.signOutUser();
+        render();
+        openCollabModal();
+        showToast('已登出 Google 帳號（已切回本機離線模式）');
+      } catch (_) {
+        showToast('登出失敗，請稍後再試');
+      }
+    };
+  }
+
+  const fsCreateForm = document.getElementById('fsCreateRoomForm');
+  if (fsCreateForm) {
+    fsCreateForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const nameVal = e.target.roomName.value.trim();
+      if (!nameVal) return;
+      const btn = e.target.querySelector('button[type="submit"]');
+      if (btn) { btn.disabled = true; btn.textContent = '建立中...'; }
+      try {
+        collab.createAutoSnapshot('建立 Firestore 群組前備份', workspace);
+        const room = await fsCloud.createRoom({ name: nameVal, workspace });
+        startFirestoreSubscription(room.id);
+        render();
+        openCollabModal();
+        showToast(`已建立群組「${room.name}」並啟用即時同步`);
+      } catch (err) {
+        console.warn('Create room failed:', err);
+        showToast('建立群組失敗，請確認 Firestore Rules 已發布');
+        if (btn) { btn.disabled = false; btn.textContent = '建立群組'; }
+      }
+    };
+  }
+
+  const fsJoinBtn = document.getElementById('fsJoinInviteBtn');
+  const fsPasteInput = document.getElementById('fsPasteInviteInput');
+  if (fsJoinBtn && fsPasteInput) {
+    fsJoinBtn.onclick = async () => {
+      const invite = fsCloud.parseInviteHash(fsPasteInput.value.trim());
+      if (!invite) {
+        showToast('請貼上包含 #fsroom=...&code=... 的完整邀請連結');
+        return;
+      }
+      fsJoinBtn.disabled = true;
+      fsJoinBtn.textContent = '加入中...';
+      try {
+        collab.createAutoSnapshot('加入 Firestore 群組前備份', workspace);
+        await fsCloud.joinRoomWithInvite(invite.roomId, invite.inviteCode);
+        startFirestoreSubscription(invite.roomId);
+        render();
+        openCollabModal();
+        showToast('已成功加入群組並開始即時同步！');
+      } catch (err) {
+        console.warn('Join room failed:', err);
+        showToast('加入失敗，請確認邀請連結是否正確');
+        fsJoinBtn.disabled = false;
+        fsJoinBtn.textContent = '加入';
+      }
+    };
+  }
+
+  box.querySelectorAll('[data-action="fs-switch-room"]').forEach((btn) => {
+    btn.onclick = () => {
+      const roomId = btn.dataset.roomId;
+      if (!roomId || roomId === fsCloud.activeRoomId) return;
+      collab.createAutoSnapshot('切換 Firestore 群組前備份', workspace);
+      startFirestoreSubscription(roomId);
+      render();
+      openCollabModal();
+      showToast('已切換旅遊群組並載入最新資料');
+    };
+  });
+
+  box.querySelectorAll('[data-action="fs-copy-invite"]').forEach((btn) => {
+    btn.onclick = async () => {
+      const room = fsCloud.rooms.find((r) => r.id === btn.dataset.roomId) || fsCloud.getActiveRoom();
+      const url = fsCloud.buildInviteUrl(room);
+      if (!url) { showToast('找不到邀請連結'); return; }
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast('已複製群組邀請連結！傳到 LINE 讓旅伴登入加入');
+      } catch (_) {
+        window.prompt('請複製以下群組邀請連結：', url);
+      }
+    };
+  });
+
+  box.querySelectorAll('[data-action="fs-leave-room"]').forEach((btn) => {
+    btn.onclick = async () => {
+      const roomId = btn.dataset.roomId;
+      const room = fsCloud.rooms.find((r) => r.id === roomId);
+      const isOwner = room?.ownerUid === fsCloud.user?.uid;
+      const ok = await showConfirmSheet({
+        title: isOwner ? `刪除群組「${room?.name || ''}」？` : `退出群組「${room?.name || ''}」？`,
+        message: isOwner ? '刪除後成員將無法再同步這個群組（本機資料仍會保留）。' : '退出後可再透過邀請連結重新加入。',
+        confirmText: isOwner ? '確定刪除' : '確定退出',
+        danger: true
+      });
+      if (!ok) return;
+      try {
+        await fsCloud.leaveOrDeleteRoom(roomId);
+        render();
+        openCollabModal();
+        showToast(isOwner ? '已刪除群組' : '已退出群組');
+      } catch (_) {
+        showToast('操作失敗，請稍後再試');
+      }
+    };
+  });
 
   box.querySelectorAll('[data-action="switch-user"]').forEach((btn) => {
     btn.onclick = () => {
@@ -3843,7 +4079,7 @@ function render() {
   document.getElementById('headerTripTitle').textContent = `${profile.flag} ${trip.tripTitle}`;
   document.getElementById('headerDateRange').textContent = `${greeting}${statusText ? ` · ${statusText}` : ` · ${formatShortRange(trip.startDate, trip.endDate)}`}`;
   const syncBtn = document.getElementById('headerSyncBtn');
-  if (syncBtn) syncBtn.classList.toggle('hidden', !collab.isCloudEnabled());
+  if (syncBtn) syncBtn.classList.toggle('hidden', !(collab.isCloudEnabled() || fsCloud.isActive()));
   updateHeaderClock();
 
   const prevDayStrip = document.getElementById('dayPickerStrip');
@@ -4535,8 +4771,13 @@ if (headerSyncBtn) {
     if (iconEl) iconEl.classList.add('animate-spin');
     headerSyncBtn.disabled = true;
     try {
-      const res = await collab.manualMergeSync(workspace);
-      showToast(res.message || (res.ok ? '已同步最新資料' : '同步失敗'));
+      if (fsCloud.isActive()) {
+        await fsCloud.pushWorkspace(workspace);
+        showToast('已完成 Firestore 即時同步');
+      } else {
+        const res = await collab.manualMergeSync(workspace);
+        showToast(res.message || (res.ok ? '已同步最新資料' : '同步失敗'));
+      }
     } catch (_) {
       showToast('雲端同步失敗，請稍後再試');
     } finally {
@@ -4698,3 +4939,29 @@ if (loaded.joinedCloudInvite && collab.isCloudEnabled()) {
   collab.startCloudSync(() => workspace.updatedAt);
 }
 if (loaded.importedFromLink) showToast('已成功載入家人分享的旅程');
+
+fsCloud.init(async (user) => {
+  if (user && pendingFsInvite) {
+    const invite = pendingFsInvite;
+    pendingFsInvite = null;
+    try {
+      collab.createAutoSnapshot('加入 Firestore 群組前備份', workspace);
+      await fsCloud.joinRoomWithInvite(invite.roomId, invite.inviteCode);
+      startFirestoreSubscription(invite.roomId);
+      showToast('已自動加入 Firestore 群組並同步！');
+    } catch (err) {
+      console.warn('Auto join invite failed:', err);
+      showToast('自動加入群組失敗，請確認邀請連結');
+    }
+  } else if (user && fsCloud.activeRoomId) {
+    startFirestoreSubscription(fsCloud.activeRoomId);
+  }
+  render();
+  const modal = document.getElementById('modalOverlay');
+  if (modal && !modal.classList.contains('hidden') && document.getElementById('cloudSyncForm')) {
+    openCollabModal();
+  }
+});
+if (pendingFsInvite && !fsCloud.isSignedIn()) {
+  showToast('偵測到群組邀請連結，請到「工具箱 → 共同編輯」登入 Google 加入');
+}

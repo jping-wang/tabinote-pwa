@@ -1,5 +1,5 @@
 // TabiNote Service Worker — Network-First Auto-Update (for iOS Home Screen PWA) + Offline Fallback
-const CACHE_NAME = 'tabinote-pwa-v43';
+const CACHE_NAME = 'tabinote-pwa-v44';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,8 @@ const STATIC_ASSETS = [
   './js/data.js',
   './js/api.js',
   './js/collab.js',
+  './js/firebase-config.js',
+  './js/firebase-cloud.js',
   './templates/itinerary-import-template.csv'
 ];
 
@@ -59,6 +61,9 @@ self.addEventListener('fetch', (event) => {
   if (
     url.hostname.endsWith('firebasedatabase.app') ||
     url.hostname.endsWith('firebaseio.com') ||
+    url.hostname.endsWith('firestore.googleapis.com') ||
+    url.hostname.endsWith('identitytoolkit.googleapis.com') ||
+    url.hostname.endsWith('securetoken.googleapis.com') ||
     url.hostname.endsWith('supabase.co')
   ) {
     return;

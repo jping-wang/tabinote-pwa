@@ -1,0 +1,285 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: users
+// Document ID: {userId} (must match request.auth.uid)
+// Fields:
+//   - displayName: string (optional, <= 100 chars) - User's display name
+//   - email: string (optional, valid email format, <= 254 chars) - Private PII
+//   - photoURL: string (optional, http/https URL or empty, <= 2000 chars) - Avatar URL
+//   - roomIds: list of strings (optional, <= 50 entries) - IDs of rooms the user belongs to
+//   - activeRoomId: string (optional, <= 128 chars) - Currently active room ID
+//   - updatedAt: number or timestamp (optional, non-negative if number) - Last update time
+//
+// Collection: rooms
+// Document ID: {roomId}
+// Fields:
+//   - name: string (required, 1..100 chars) - Room display name
+//   - ownerUid: string (required, immutable after create, 1..128 chars) - Room creator UID
+//   - memberUids: list of strings (required, 1..50 entries) - Authorized member UIDs
+//   - memberNames: map (optional, <= 50 entries) - Map of uid -> display name
+//   - activeTripId: string (optional, <= 128 chars) - Active trip document ID
+//   - customCities: map (optional, <= 200 entries) - Custom city definitions
+//   - inviteCode: string (required, 8..64 chars; only owner may change) - Join code
+//   - updatedAt: number or timestamp (required, non-negative if number) - Last update time
+//   - updatedBy: string (optional, <= 100 chars) - Display name or UID of last editor
+//
+// Subcollections under rooms/{roomId}:
+//   - rooms/{roomId}/trips/{tripId}
+//   - rooms/{roomId}/trips/{tripId}/days/{dayKey}
+//   - rooms/{roomId}/trips/{tripId}/shopping/{itemId}
+//   - rooms/{roomId}/trips/{tripId}/expenses/{itemId}
+//   - rooms/{roomId}/trips/{tripId}/tickets/{itemId}
+//   - rooms/{roomId}/trips/{tripId}/hotels/{itemId}
+//   - rooms/{roomId}/trips/{tripId}/packing/{itemId}
+//   Access: Authenticated members of the parent room only (checked via get()).
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() <= 2000 &&
+             (url == '' || url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() <= 254 &&
+             (email == '' || email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$'));
+    }
+
+    function isValidList(list, maxSize) {
+      return list is list && list.size() <= maxSize;
+    }
+
+    function isValidUpdatedAt(value) {
+      return (value is number && value >= 0) || value is timestamp;
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isValidRoomMemberNames(data) {
+      return !('memberNames' in data) ||
+             (data.memberNames is map && data.memberNames.size() <= 50);
+    }
+
+    function isValidMemberNameEntry(data, uid) {
+      return !(uid in data.memberNames) ||
+             (data.memberNames[uid] is string && data.memberNames[uid].size() <= 100);
+    }
+
+    function isRoomMember(roomData) {
+      return isAuthenticated() &&
+             'memberUids' in roomData &&
+             roomData.memberUids is list &&
+             request.auth.uid in roomData.memberUids;
+    }
+
+    function isParentRoomMember(roomId) {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+    }
+
+    // ===============================================================
+    // Domain Validators (used in BOTH create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.keys().hasOnly([
+               'displayName',
+               'email',
+               'photoURL',
+               'roomIds',
+               'activeRoomId',
+               'updatedAt'
+             ]) &&
+             isValidOptionalString(data, 'displayName', 0, 100) &&
+             (!('email' in data) || isValidEmail(data.email)) &&
+             (!('photoURL' in data) || isValidUrl(data.photoURL)) &&
+             (!('roomIds' in data) || isValidList(data.roomIds, 50)) &&
+             isValidOptionalString(data, 'activeRoomId', 0, 128) &&
+             (!('updatedAt' in data) || isValidUpdatedAt(data.updatedAt));
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+               'name',
+               'ownerUid',
+               'memberUids',
+               'inviteCode',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'name',
+               'ownerUid',
+               'memberUids',
+               'memberNames',
+               'activeTripId',
+               'customCities',
+               'inviteCode',
+               'updatedAt',
+               'updatedBy'
+             ]) &&
+             data.name is string &&
+             data.name.size() > 0 &&
+             data.name.size() <= 100 &&
+             data.ownerUid is string &&
+             data.ownerUid.size() > 0 &&
+             data.ownerUid.size() <= 128 &&
+             isValidList(data.memberUids, 50) &&
+             data.memberUids.size() >= 1 &&
+             isValidRoomMemberNames(data) &&
+             isValidOptionalString(data, 'activeTripId', 0, 128) &&
+             (!('customCities' in data) || (data.customCities is map && data.customCities.size() <= 200)) &&
+             data.inviteCode is string &&
+             data.inviteCode.size() >= 8 &&
+             data.inviteCode.size() <= 64 &&
+             isValidUpdatedAt(data.updatedAt) &&
+             isValidOptionalString(data, 'updatedBy', 0, 100);
+    }
+
+    // Existing room member updating the room:
+    // - ownerUid is immutable for everyone
+    // - owner may change inviteCode or remove other members
+    // - non-owner members may NOT change inviteCode or remove other members
+    //   (they may leave by removing only their own UID)
+    function isValidMemberRoomUpdate() {
+      let removedUids = resource.data.memberUids.toSet().difference(request.resource.data.memberUids.toSet());
+      return isRoomMember(resource.data) &&
+             request.resource.data.ownerUid == resource.data.ownerUid &&
+             (
+               request.auth.uid == resource.data.ownerUid ||
+               (
+                 request.resource.data.inviteCode == resource.data.inviteCode &&
+                 removedUids.hasOnly([request.auth.uid])
+               )
+             );
+    }
+
+    // Non-member self-joining via exact inviteCode match:
+    // - must NOT already be in memberUids
+    // - must match a valid non-empty inviteCode (>= 8 chars)
+    // - may only modify memberUids, memberNames, updatedAt
+    // - must keep all existing memberUids and add ONLY request.auth.uid
+    // - if memberNames changes, may only modify the key for request.auth.uid
+    function isValidInviteSelfJoin() {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      let addedUids = request.resource.data.memberUids.toSet().difference(resource.data.memberUids.toSet());
+      let memberNamesOk =
+        !affected.hasAny(['memberNames']) ||
+        (
+          request.resource.data.memberNames is map &&
+          (
+            (!('memberNames' in resource.data) || !(resource.data.memberNames is map))
+              ? request.resource.data.memberNames.keys().hasOnly([request.auth.uid])
+              : request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid])
+          ) &&
+          isValidMemberNameEntry(request.resource.data, request.auth.uid)
+        );
+      return isAuthenticated() &&
+             !isRoomMember(resource.data) &&
+             resource.data.inviteCode is string &&
+             resource.data.inviteCode.size() >= 8 &&
+             request.resource.data.inviteCode == resource.data.inviteCode &&
+             affected.hasOnly(['memberUids', 'memberNames', 'updatedAt']) &&
+             request.resource.data.memberUids.hasAll(resource.data.memberUids) &&
+             request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1 &&
+             request.auth.uid in request.resource.data.memberUids &&
+             addedUids.hasOnly([request.auth.uid]) &&
+             memberNamesOk;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Private user profiles (contains PII such as email)
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // Collaborative trip rooms
+    match /rooms/{roomId} {
+      allow get: if isRoomMember(resource.data);
+      allow list: if isRoomMember(resource.data);
+
+      allow create: if isAuthenticated() &&
+                       isValidRoom(request.resource.data) &&
+                       request.resource.data.ownerUid == request.auth.uid &&
+                       request.auth.uid in request.resource.data.memberUids;
+
+      allow update: if isAuthenticated() &&
+                       isValidRoom(request.resource.data) &&
+                       (isValidMemberRoomUpdate() || isValidInviteSelfJoin());
+
+      allow delete: if isAuthenticated() &&
+                       request.auth.uid == resource.data.ownerUid;
+
+      // Subcollections scoped to members of the parent room
+      match /trips/{tripId} {
+        allow read, write: if isParentRoomMember(roomId);
+
+        match /days/{dayKey} {
+          allow read, write: if isParentRoomMember(roomId);
+        }
+
+        match /shopping/{itemId} {
+          allow read, write: if isParentRoomMember(roomId);
+        }
+
+        match /expenses/{itemId} {
+          allow read, write: if isParentRoomMember(roomId);
+        }
+
+        match /tickets/{itemId} {
+          allow read, write: if isParentRoomMember(roomId);
+        }
+
+        match /hotels/{itemId} {
+          allow read, write: if isParentRoomMember(roomId);
+        }
+
+        match /packing/{itemId} {
+          allow read, write: if isParentRoomMember(roomId);
+        }
+      }
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
