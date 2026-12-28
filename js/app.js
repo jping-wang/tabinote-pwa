@@ -21,7 +21,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v49';
+const APP_VERSION = 'v50';
 
 const RELEASE_NOTES = [
   {
@@ -994,7 +994,74 @@ function renderTrips() {
   const activeProfile = getActiveProfile();
   const cur = getCurrency();
 
+  const totalSpots = (activeTrip.days || []).reduce((s, d) => s + (Array.isArray(d.items) ? d.items.length : 0), 0);
+  const totalSpend = (activeTrip.expenses || []).reduce((s, e) => s + getExpenseLocalAmt(e), 0);
+  const totalSpendTwd = (activeTrip.expenses || []).reduce((s, e) => s + getExpenseTwd(e), 0);
+  const budgetAmt = Number(activeTrip.budgetJpy) || 0;
+  const budgetPct = budgetAmt > 0 ? Math.min(100, Math.round((totalSpend / budgetAmt) * 100)) : 0;
+  const { transfers: dashTransfers } = calculateSplitSettlements(activeTrip.expenses || [], activeTrip.members || [], activeTrip.exchangeRate);
+  const settledMap = activeTrip.settledTransfers || {};
+  const unsettledCount = dashTransfers.filter((t) => !settledMap[`${t.from}->${t.to}`]).length;
+
+  let countdownLabel = '';
+  let countdownValue = '';
+  try {
+    const now = new Date();
+    const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const s0 = new Date(`${activeTrip.startDate}T00:00:00`).getTime();
+    const e0 = new Date(`${activeTrip.endDate}T00:00:00`).getTime();
+    const dayMs = 24 * 60 * 60 * 1000;
+    if (!isNaN(s0) && !isNaN(e0)) {
+      if (today0 < s0) {
+        countdownLabel = '距離出發';
+        countdownValue = `還有 ${Math.round((s0 - today0) / dayMs)} 天`;
+      } else if (today0 <= e0) {
+        countdownLabel = '旅程進行中';
+        countdownValue = `第 ${Math.round((today0 - s0) / dayMs) + 1} / ${activeTrip.days.length} 天`;
+      } else {
+        countdownLabel = '旅程回憶';
+        countdownValue = `已完成 ${activeTrip.days.length} 天`;
+      }
+    }
+  } catch (_) {}
+
   return `
+    <!-- Trip Overview Dashboard -->
+    <section class="ios-card p-4 space-y-3 border border-[var(--t-primary)]/25">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-xs font-bold text-[var(--t-muted)]">${esc(countdownLabel || '目前旅程')}</div>
+          <div class="text-lg font-extrabold text-[var(--t-ink)] truncate">${activeProfile.flag} ${esc(activeTrip.tripTitle)}</div>
+        </div>
+        ${countdownValue ? `<span class="shrink-0 text-xs font-extrabold px-2.5 py-1 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)]">${esc(countdownValue)}</span>` : ''}
+      </div>
+      <div class="grid grid-cols-3 gap-2 text-center">
+        <div class="p-2.5 rounded-2xl bg-[var(--t-bg)]">
+          <div class="text-xs font-bold text-[var(--t-muted)]">已排景點</div>
+          <div class="text-base font-extrabold font-mono text-[var(--t-ink)] mt-0.5">${totalSpots}</div>
+        </div>
+        <div class="p-2.5 rounded-2xl bg-[var(--t-bg)]">
+          <div class="text-xs font-bold text-[var(--t-muted)]">累計台幣</div>
+          <div class="text-base font-extrabold font-mono text-[var(--t-primary)] mt-0.5">$${fmt(totalSpendTwd)}</div>
+        </div>
+        <div class="p-2.5 rounded-2xl bg-[var(--t-bg)]">
+          <div class="text-xs font-bold text-[var(--t-muted)]">待結清</div>
+          <div class="text-base font-extrabold font-mono ${unsettledCount > 0 ? 'text-[var(--t-accent-text)]' : 'text-[var(--t-primary)]'} mt-0.5">${unsettledCount > 0 ? `${unsettledCount} 筆` : '已清 ✓'}</div>
+        </div>
+      </div>
+      ${budgetAmt > 0 ? `
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs font-bold text-[var(--t-muted)]">
+            <span>預算進度</span>
+            <span class="font-mono">${esc(cur.symbol)}${fmt(totalSpend)} / ${esc(cur.symbol)}${fmt(budgetAmt)} (${budgetPct}%)</span>
+          </div>
+          <div class="h-2 rounded-full bg-[var(--t-bg)] overflow-hidden">
+            <div class="h-full rounded-full ${totalSpend > budgetAmt ? 'bg-[var(--t-danger)]' : 'bg-[var(--t-primary)]'}" style="width:${budgetPct}%"></div>
+          </div>
+        </div>
+      ` : ''}
+    </section>
+
     <!-- Saved Trips List -->
     <section class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between">
@@ -1694,15 +1761,25 @@ function renderExpenses() {
       ${transfers.length > 0 ? `
         <div class="pt-2.5 border-t border-[var(--t-sep)] space-y-1.5">
           <div class="flex items-center justify-between gap-2">
-            <span class="text-xs font-extrabold text-[var(--t-muted)]">旅伴分帳結算</span>
+            <span class="text-xs font-extrabold text-[var(--t-muted)]">旅伴分帳結算（點右側可標記已結清）</span>
             <button type="button" data-action="copy-settlements" class="inline-flex items-center gap-1 text-xs font-extrabold text-[var(--t-primary)]">${icon('copy', 12)}<span>複製結算</span></button>
           </div>
-          ${transfers.map((t) => `
-            <div class="flex justify-between items-center text-xs font-bold bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] px-3 py-2 rounded-xl">
-              <span>${esc(t.from)} ➜ ${esc(t.to)}</span>
-              <span class="font-mono text-[var(--t-tint-text)]">${esc(cur.symbol)}${fmt(t.amountJpy)}（$${fmt(toTwd(t.amountJpy))}）</span>
-            </div>
-          `).join('')}
+          ${transfers.map((t) => {
+            const skey = `${t.from}->${t.to}`;
+            const isSettled = Boolean(trip.settledTransfers?.[skey]);
+            return `
+              <div class="flex justify-between items-center gap-2 text-xs font-bold px-3 py-2 rounded-xl transition ${
+                isSettled ? 'bg-[var(--t-bg)] text-[var(--t-muted)] opacity-75' : 'bg-[var(--t-accent-bg)] text-[var(--t-accent-text)]'
+              }">
+                <span class="${isSettled ? 'line-through' : ''}">${esc(t.from)} ➜ ${esc(t.to)}</span>
+                <div class="flex items-center gap-2 shrink-0">
+                  <span class="font-mono ${isSettled ? 'line-through' : 'text-[var(--t-tint-text)]'}">${esc(cur.symbol)}${fmt(t.amountJpy)}（$${fmt(toTwd(t.amountJpy))}）</span>
+                  <button type="button" data-action="toggle-settled" data-key="${esc(skey)}" class="px-2 py-0.5 rounded-full text-xs font-extrabold ${
+                    isSettled ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)]'
+                  }">${isSettled ? '已結清 ✓' : '標記'}</button>
+                </div>
+              </div>`;
+          }).join('')}
         </div>
       ` : ''}
     </section>
@@ -2059,6 +2136,17 @@ function openToolboxModal() {
           <div class="text-xs text-[var(--t-muted)]">輸出整趟純文字行程</div>
         </div>
       </button>
+
+      <button type="button" id="tbPrintPdf" class="col-span-2 ios-card px-4 py-3 flex items-center justify-between text-left active:scale-[0.99] transition">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-2xl bg-[var(--t-tint)] text-[var(--t-tint-text)] flex items-center justify-center shrink-0">${icon('download', 18)}</div>
+          <div>
+            <div class="text-sm font-extrabold text-[var(--t-ink)]">列印／匯出 PDF 行程表</div>
+            <div class="text-xs text-[var(--t-muted)]">乾淨排版含飯店地址電話，方便印給長輩看</div>
+          </div>
+        </div>
+        <span class="text-xs font-extrabold text-[var(--t-primary)]">預覽 ›</span>
+      </button>
     </div>
 
     <!-- Country Travel Tips neatly inside Toolbox -->
@@ -2086,7 +2174,54 @@ function openToolboxModal() {
   document.getElementById('tbPacking').onclick = openPackingModal;
   document.getElementById('tbCollab').onclick = openCollabModal;
   document.getElementById('tbCopyLine').onclick = () => { modal.classList.add('hidden'); copyPlainTextItinerary(); };
+  document.getElementById('tbPrintPdf').onclick = () => { modal.classList.add('hidden'); openPrintableItinerary(); };
   document.getElementById('tbReleaseNotes').onclick = openReleaseNotesModal;
+}
+
+function openPrintableItinerary() {
+  const trip = getActiveTrip();
+  const profile = getActiveProfile();
+  const win = window.open('', '_blank');
+  if (!win) {
+    showToast('請允許彈出視窗以開啟列印預覽');
+    return;
+  }
+  const hotelsHtml = (trip.hotels || []).map((h) => `
+    <li><strong>${esc(h.name || '')}</strong>${h.jpName ? `（${esc(h.jpName)}）` : ''} ${h.dates ? `· ${esc(h.dates)}` : ''}<br/>
+    <span class="muted">${esc(h.address || '')}${h.phone ? ` ｜ ☎ ${esc(h.phone)}` : ''}</span></li>`).join('');
+  const daysHtml = (trip.days || []).map((d) => {
+    const cityNames = (d.cities || []).map((ck) => getCityInfo(ck).name).join('、');
+    const itemsHtml = (d.items || []).length === 0
+      ? '<p class="muted">（尚無安排行程）</p>'
+      : `<table><tbody>${(d.items || []).map((it) => `
+          <tr>
+            <td class="time">${esc(it.time || '')}</td>
+            <td class="cat">${esc(it.category || '')}</td>
+            <td><strong>${esc(it.title || '')}</strong>${it.transport ? ` <span class="muted">· ${esc(it.transport)}</span>` : ''}${it.note ? `<div class="muted">${esc(it.note)}</div>` : ''}</td>
+          </tr>`).join('')}</tbody></table>`;
+    return `<section class="day"><h3>Day ${d.dayNumber} · ${esc(d.date || '')} (${esc(d.weekday || '')}) — ${esc(cityNames)}</h3>${itemsHtml}</section>`;
+  }).join('');
+  const emerg = trip.emergencyInfo || {};
+  win.document.write(`<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="UTF-8"><title>${esc(trip.tripTitle)} — 行程表</title>
+  <style>
+    body{font-family:-apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;color:#1f1d1a;margin:24px;line-height:1.5;}
+    h1{font-size:22px;margin:0 0 4px;} .sub{color:#666;font-size:13px;margin-bottom:18px;}
+    h2{font-size:15px;border-bottom:2px solid #2e5d4b;padding-bottom:4px;margin:20px 0 8px;color:#2e5d4b;}
+    h3{font-size:14px;background:#f3f1eb;padding:6px 10px;border-radius:6px;margin:14px 0 6px;}
+    table{width:100%;border-collapse:collapse;font-size:13px;} td{padding:5px 6px;border-bottom:1px solid #e5e2db;vertical-align:top;}
+    td.time{width:52px;font-family:monospace;font-weight:700;white-space:nowrap;} td.cat{width:46px;color:#2e5d4b;font-weight:700;white-space:nowrap;}
+    .muted{color:#666;font-size:12px;} ul{margin:6px 0;padding-left:18px;font-size:13px;} li{margin-bottom:6px;}
+    .noprint{margin-bottom:16px;} @media print{.noprint{display:none;} body{margin:12px;}}
+    .day{page-break-inside:avoid;}
+  </style></head><body>
+  <div class="noprint"><button onclick="window.print()" style="padding:8px 16px;font-size:14px;font-weight:700;background:#2e5d4b;color:#fff;border:none;border-radius:8px;cursor:pointer;">列印 / 另存 PDF</button></div>
+  <h1>${profile.flag} ${esc(trip.tripTitle)}</h1>
+  <div class="sub">${esc(trip.startDate)} ～ ${esc(trip.endDate)}（共 ${trip.days.length} 天）｜成員：${esc((trip.members || []).join('、'))}</div>
+  ${hotelsHtml ? `<h2>住宿資訊</h2><ul>${hotelsHtml}</ul>` : ''}
+  ${(emerg.familyContact || emerg.insuranceNote) ? `<h2>緊急聯絡資訊</h2><p style="font-size:13px;">${emerg.familyContact ? `<strong>家人聯絡：</strong>${esc(emerg.familyContact)}<br/>` : ''}${emerg.insuranceNote ? `<strong>保險備註：</strong>${esc(emerg.insuranceNote)}` : ''}</p>` : ''}
+  <h2>每日行程表</h2>${daysHtml}
+  </body></html>`);
+  win.document.close();
 }
 
 function openReleaseNotesModal() {
@@ -3721,6 +3856,14 @@ function openEditItemModal(type, id) {
         <input name="transport" type="text" value="${esc(item.transport || '')}" placeholder="交通方式" class="w-full px-3 py-2 ios-input text-sm" />
         <input id="editSpotMapsUrlInput" name="mapsUrl" type="text" value="${esc(item.mapsUrl || '')}" placeholder="貼上 Google 地圖分享文字或連結" class="w-full px-3 py-2 ios-input text-sm" />
         <input name="note" type="text" value="${esc(item.note || '')}" placeholder="備註" class="w-full px-3 py-2 ios-input text-sm" />
+        ${trip.days.length > 1 ? `
+          <div class="flex items-center gap-2 text-xs">
+            <span class="font-bold text-[var(--t-muted)] shrink-0">移至日期</span>
+            <select name="moveToDayIdx" class="flex-1 px-3 py-2 ios-input font-bold text-xs">
+              ${trip.days.map((d, di) => `<option value="${di}" ${di === ui.selectedDayIdx ? 'selected' : ''}>Day ${d.dayNumber} · ${esc(d.date)} (${esc(d.weekday)})${di === ui.selectedDayIdx ? '（目前）' : ''}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
         <button type="submit" class="w-full py-3 rounded-xl kyoto-btn-primary text-sm font-extrabold">儲存修改</button>
       </form>`;
     modal.classList.remove('hidden');
@@ -3740,6 +3883,16 @@ function openEditItemModal(type, id) {
       item.title = (fd.get('title') || '').trim(); item.time = (fd.get('time') || '').trim(); item.category = fd.get('category');
       item.transport = (fd.get('transport') || '').trim(); item.mapsUrl = parsedMap.url; item.note = (fd.get('note') || '').trim();
       item.updatedAt = Date.now();
+      const targetDayIdx = fd.has('moveToDayIdx') ? Number(fd.get('moveToDayIdx')) : ui.selectedDayIdx;
+      if (!isNaN(targetDayIdx) && targetDayIdx !== ui.selectedDayIdx && trip.days[targetDayIdx]) {
+        day.items = day.items.filter((i) => i.id !== item.id);
+        trip.days[targetDayIdx].items.push(item);
+        trip.days[targetDayIdx].items.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+        ui.selectedDayIdx = targetDayIdx;
+        modal.classList.add('hidden'); persist(); ensureWeatherForSelectedDay();
+        showToast(`已將「${item.title}」移至 Day ${trip.days[targetDayIdx].dayNumber}`);
+        return;
+      }
       modal.classList.add('hidden'); persist(); showToast('已更新景點');
     };
     return;
@@ -4353,6 +4506,22 @@ function bindDynamicEvents() {
   });
 
   // Expense handlers
+  main.querySelectorAll('[data-action="toggle-settled"]').forEach((btn) => {
+    btn.onclick = () => {
+      const key = btn.dataset.key;
+      if (!key) return;
+      if (!trip.settledTransfers || typeof trip.settledTransfers !== 'object') trip.settledTransfers = {};
+      if (trip.settledTransfers[key]) {
+        delete trip.settledTransfers[key];
+        showToast('已改回未結清');
+      } else {
+        trip.settledTransfers[key] = Date.now();
+        showToast('已標記為已結清 ✓');
+      }
+      trip.updatedAt = Date.now();
+      persist();
+    };
+  });
   main.querySelectorAll('[data-action="copy-settlements"]').forEach((btn) => {
     btn.onclick = async () => {
       const { transfers } = calculateSplitSettlements(trip.expenses, trip.members, trip.exchangeRate);
@@ -4798,12 +4967,14 @@ document.getElementById('headerTimeStrip').onclick = () => {
   const order = ['auto', 'day', 'night'];
   const next = order[(order.indexOf(ui.themeOverride) + 1) % order.length];
   ui.themeOverride = next; localStorage.setItem(THEME_MODE_KEY, next);
+  if (fsCloud.isSignedIn()) fsCloud.saveUserPrefs({ themeOverride: next });
   const { pal } = applyDynamicTheme(); updateHeaderClock();
   showToast(next === 'auto' ? `自動模式（${pal.name}）` : `${pal.name}`);
 };
 
 document.getElementById('fontSizeToggleBtn').onclick = () => {
   ui.isXLargeFont = !ui.isXLargeFont; localStorage.setItem(FONT_PREF_KEY, ui.isXLargeFont ? '1' : '0');
+  if (fsCloud.isSignedIn()) fsCloud.saveUserPrefs({ isXLargeFont: ui.isXLargeFont });
   applyFontPreference(); showToast(ui.isXLargeFont ? '已開啟放大文字' : '已恢復標準文字');
 };
 
@@ -4856,6 +5027,19 @@ if (loaded.joinedCloudInvite && collab.isCloudEnabled()) {
 if (loaded.importedFromLink) showToast('已成功載入家人分享的旅程');
 
 fsCloud.init(async (user) => {
+  if (user && fsCloud.userPrefs) {
+    const p = fsCloud.userPrefs;
+    if (typeof p.isXLargeFont === 'boolean') {
+      ui.isXLargeFont = p.isXLargeFont;
+      localStorage.setItem(FONT_PREF_KEY, ui.isXLargeFont ? '1' : '0');
+      applyFontPreference();
+    }
+    if (p.themeOverride === 'auto' || p.themeOverride === 'day' || p.themeOverride === 'night') {
+      ui.themeOverride = p.themeOverride;
+      localStorage.setItem(THEME_MODE_KEY, ui.themeOverride);
+      applyDynamicTheme();
+    }
+  }
   if (user && pendingFsInvite) {
     const invite = pendingFsInvite;
     pendingFsInvite = null;

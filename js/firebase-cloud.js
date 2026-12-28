@@ -254,6 +254,22 @@ export class FirebaseCloudEngine {
     }
   }
 
+  async saveUserPrefs(prefs = {}) {
+    if (!this.user) return false;
+    const clean = stripUndefined(prefs);
+    this.userPrefs = { ...(this.userPrefs || {}), ...clean };
+    try {
+      await setDoc(doc(this.db, 'users', this.user.uid), {
+        prefs: this.userPrefs,
+        updatedAt: Date.now()
+      }, { merge: true });
+      return true;
+    } catch (err) {
+      console.warn('Failed to save user prefs:', err);
+      return false;
+    }
+  }
+
   init(onAuthChange) {
     if (this._authUnsub) this._authUnsub();
     this._authUnsub = onAuthStateChanged(this.auth, async (user) => {
@@ -262,8 +278,10 @@ export class FirebaseCloudEngine {
       if (user) {
         try {
           const userSnap = await getDoc(doc(this.db, 'users', user.uid));
-          if (userSnap.exists() && userSnap.data()?.displayName) {
-            this._saveNickname(userSnap.data().displayName);
+          if (userSnap.exists()) {
+            const data = userSnap.data() || {};
+            if (data.displayName) this._saveNickname(data.displayName);
+            if (data.prefs && typeof data.prefs === 'object') this.userPrefs = data.prefs;
           }
           await setDoc(doc(this.db, 'users', user.uid), {
             displayName: this.getDisplayName().slice(0, 100),
@@ -283,6 +301,7 @@ export class FirebaseCloudEngine {
         this.unsubscribeRoom();
         this.rooms = [];
         this.history = [];
+        this.userPrefs = null;
         this.activeRoomMeta = null;
       }
       if (typeof onAuthChange === 'function') onAuthChange(this.user);

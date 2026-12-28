@@ -1,0 +1,29 @@
+name: Deploy Firebase Hosting & Rules
+
+on:
+  push:
+    branches:
+      - firebase-hosting
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Deploy Hosting and Firestore Rules
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: /tmp/firebase-sa.json
+          FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$FIREBASE_SA" > /tmp/firebase-sa.json
+          npx -y firebase-tools@latest deploy --only hosting,firestore:rules --non-interactive --project tabinote-78b64
+          rm -f /tmp/firebase-sa.json

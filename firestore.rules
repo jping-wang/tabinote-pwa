@@ -14,6 +14,7 @@ rules_version = '2';
 //   - photoURL: string (optional, http/https URL or empty, <= 2000 chars) - Avatar URL
 //   - roomIds: list of strings (optional, <= 50 entries) - IDs of rooms the user belongs to
 //   - activeRoomId: string (optional, <= 128 chars) - Currently active room ID
+//   - prefs: map (optional, <= 20 entries) - Personal UI preferences (e.g., isXLargeFont, themeOverride, hideDoneSpots)
 //   - updatedAt: number or timestamp (optional, non-negative if number) - Last update time
 //
 // Collection: rooms
@@ -122,6 +123,7 @@ service cloud.firestore {
                'photoURL',
                'roomIds',
                'activeRoomId',
+               'prefs',
                'updatedAt'
              ]) &&
              isValidOptionalString(data, 'displayName', 0, 100) &&
@@ -129,6 +131,7 @@ service cloud.firestore {
              (!('photoURL' in data) || isValidUrl(data.photoURL)) &&
              (!('roomIds' in data) || isValidList(data.roomIds, 50)) &&
              isValidOptionalString(data, 'activeRoomId', 0, 128) &&
+             (!('prefs' in data) || (data.prefs is map && data.prefs.size() <= 20)) &&
              (!('updatedAt' in data) || isValidUpdatedAt(data.updatedAt));
     }
 
