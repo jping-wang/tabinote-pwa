@@ -21,7 +21,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v46';
+const APP_VERSION = 'v48';
 
 const RELEASE_NOTES = [
   {
@@ -2424,7 +2424,7 @@ function openCollabModal() {
 
     <div class="ios-card p-4 space-y-3 border border-[var(--t-primary)]/30">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-sm font-extrabold text-[var(--t-ink)]">0. Google 登入 × Firestore 即時同步</span>
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">1. Google 登入 × Firestore 即時同步</span>
         <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
           fsCloud.isActive()
             ? (fsCloud.connected ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)]' : 'bg-[var(--t-bg)] text-[var(--t-primary)]')
@@ -2534,12 +2534,14 @@ function openCollabModal() {
 
     <div class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-sm font-extrabold text-[var(--t-ink)]">${fsCloud.isSignedIn() ? '1. 分帳旅伴名單' : '1. 編輯者身份'}</span>
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">2. 分帳旅伴名單</span>
         ${fsCloud.isSignedIn()
           ? `<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] truncate max-w-[60%]">已鎖定：${esc(fsCloud.getDisplayName())}</span>`
-          : (collab.isCloudEnabled() ? `<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] truncate max-w-[55%]">跟隨：${esc(collab.cloudCfg.name)}</span>` : '')}
+          : ''}
       </div>
-      ${fsCloud.isSignedIn() ? `<p class="text-xs text-[var(--t-muted)]">編輯者身份已自動綁定你的 Google 帳號暱稱「${esc(fsCloud.getDisplayName())}」，避免誤用到他人身份。下方僅用於管理記帳分帳成員。</p>` : ''}
+      ${fsCloud.isSignedIn()
+        ? `<p class="text-xs text-[var(--t-muted)]">編輯者身份已自動綁定你的 Google 帳號暱稱「${esc(fsCloud.getDisplayName())}」，避免誤用到他人身份。下方僅用於管理記帳分帳成員。</p>`
+        : `<p class="text-xs text-[var(--t-muted)]">未登入 Google 時可先在本機切換身份或管理記帳分帳成員。</p>`}
       <div class="flex flex-wrap gap-2">
         ${trip.members.map((m) => {
           const isCur = fsCloud.isSignedIn() ? m === fsCloud.getDisplayName() : trip.currentUser === m;
@@ -2562,101 +2564,16 @@ function openCollabModal() {
     </div>
 
     <div class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[var(--t-ink)]">2. 分享給家人（免帳號）</div>
-      <p class="text-xs text-[var(--t-muted)]">精簡連結僅同步文字行程與記帳（避免 LINE 截斷）；含照片請用「匯出備份」或雲端同步。</p>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">3. 本機備份檔（JSON）</div>
+      <p class="text-xs text-[var(--t-muted)]">可隨時匯出完整備份（含照片與記帳），或匯入舊版 GitHub Pages 備份檔遷移至 Firebase。</p>
       <div class="grid grid-cols-2 gap-2">
-        <button id="copyShareLinkBtn" class="py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">複製分享連結</button>
         <button id="exportJsonBtn" class="py-2.5 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-sm font-bold">匯出備份檔</button>
+        <label class="flex items-center justify-center py-2.5 rounded-xl bg-[var(--t-bg)] border border-dashed border-[var(--t-sep)] text-xs font-bold text-[var(--t-muted)] cursor-pointer">
+          匯入備份檔
+          <input id="importJsonInput" type="file" accept="application/json" class="hidden" />
+        </label>
       </div>
-      <label class="block text-center py-2.5 rounded-xl bg-[var(--t-bg)] border border-dashed border-[var(--t-sep)] text-xs font-bold text-[var(--t-muted)] cursor-pointer">
-        匯入家人的備份檔
-        <input id="importJsonInput" type="file" accept="application/json" class="hidden" />
-      </label>
     </div>
-
-    <form id="cloudSyncForm" class="ios-card p-4 space-y-2.5">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-sm font-extrabold text-[var(--t-ink)]">3. 雲端同步設定（可切換群組）</span>
-        <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full ${
-          collab.isCloudEnabled() ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)]' : 'bg-[var(--t-bg)] text-[var(--t-muted)]'
-        }">${collab.isCloudEnabled() ? (collab.cloudCfg.provider === 'supabase' ? 'Supabase 已連線' : (collab.sseConnected ? 'Firebase 即時中' : 'Firebase 已設定')) : '選配'}</span>
-      </div>
-
-      ${(() => {
-        const profiles = collab.getCloudProfiles();
-        if (profiles.length === 0) return '';
-        return `
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between gap-2 text-xs">
-              <span class="font-bold text-[var(--t-muted)]">已儲存設定檔（點選切換）</span>
-              <div class="flex items-center gap-2.5 shrink-0">
-                ${collab.cloudCfg?.url ? `<button id="quickNewRoomBtn" type="button" class="font-extrabold text-[var(--t-tint-text)] bg-[var(--t-tint)] px-2.5 py-0.5 rounded-full">一鍵開新房</button>` : ''}
-                <button id="newCloudProfileBtn" type="button" class="font-extrabold text-[var(--t-primary)]">＋ 新增設定</button>
-              </div>
-            </div>
-            <div class="flex flex-wrap gap-1.5">
-              ${profiles.map((p) => {
-                const isActive = p.id === collab.cloudCfg?.id;
-                return `
-                  <div class="inline-flex items-center rounded-full overflow-hidden ${isActive ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-bg)] text-[var(--t-ink)]'}">
-                    <button type="button" data-action="switch-cloud-profile" data-id="${esc(p.id)}" class="text-xs font-extrabold pl-3 pr-1.5 py-1.5">
-                      ${esc(p.name)} · ${p.provider === 'supabase' ? 'SB' : 'FB'}${isActive ? ' ✓' : ''}
-                    </button>
-                    <button type="button" aria-label="刪除雲端設定" data-action="delete-cloud-profile" data-id="${esc(p.id)}" class="pr-2.5 pl-1 py-1.5 text-xs font-extrabold opacity-75 hover:opacity-100" title="刪除設定">✕</button>
-                  </div>`;
-              }).join('')}
-            </div>
-          </div>`;
-      })()}
-
-      <p class="text-xs text-[var(--t-muted)] leading-relaxed">
-        支援 Supabase 與 Firebase；可幫不同旅伴設定好記名稱並隨時切換。
-        <br/><span class="text-[var(--t-accent-text)] font-bold">iPhone 提醒：</span>Safari 與「主畫面 App」資料各自獨立；加到主畫面後，請在主畫面 App 內貼上邀請連結連線一次。
-        ${collab.isCloudEnabled() ? `<br/>最後同步：${collab.lastSyncAt ? new Date(collab.lastSyncAt).toLocaleTimeString('zh-TW', { hour12: false }) : '等待連線'}（修改前可先點「下載雲端」）。` : ''}
-      </p>
-
-      <div class="p-2.5 rounded-2xl bg-[var(--t-tint)]/60 border border-[var(--t-primary)]/25 space-y-1.5">
-        <div class="text-xs font-extrabold text-[var(--t-tint-text)]">收到家人的 LINE 邀請連結？直接貼在這裡：</div>
-        <div class="flex gap-1.5">
-          <input id="pasteCloudInviteInput" type="text" placeholder="貼上邀請連結 (含 #cloud=...)" class="flex-1 min-w-0 px-2.5 py-2 ios-input text-xs" />
-          <button id="applyCloudInviteBtn" type="button" class="px-3 py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold shrink-0">一鍵連線</button>
-        </div>
-      </div>
-
-      <input type="hidden" name="profileId" value="${esc(cfg.id || '')}" />
-      <div class="grid grid-cols-3 gap-2">
-        <select id="cloudProviderSelect" name="provider" class="px-2.5 py-2 ios-input text-xs font-extrabold">
-          <option value="supabase" ${(cfg.provider || 'supabase') === 'supabase' ? 'selected' : ''}>Supabase</option>
-          <option value="firebase" ${cfg.provider === 'firebase' ? 'selected' : ''}>Firebase</option>
-        </select>
-        <input name="profileName" type="text" value="${esc(cfg.name || '')}" placeholder="好記名稱（例：家族日本團）" class="col-span-2 px-3 py-2 ios-input text-sm font-semibold" />
-      </div>
-      <input name="url" type="url" value="${esc(cfg.url)}" placeholder="${cfg.provider === 'firebase' ? 'Firebase 資料庫網址 (https://...firebasedatabase.app)' : 'Supabase Project URL (https://...supabase.co)'}" class="w-full px-3 py-2 ios-input text-sm" />
-      <input id="cloudAnonKeyInput" name="anonKey" type="text" value="${esc(cfg.anonKey || '')}" placeholder="Supabase Anon Key" class="w-full px-3 py-2 ios-input text-sm font-mono ${cfg.provider === 'firebase' ? 'hidden' : ''}" />
-      <div class="flex gap-1.5">
-        <input name="roomId" type="text" value="${esc(cfg.roomId)}" placeholder="專屬房號（例：wang-jp-2026-8821）" class="flex-1 min-w-0 px-3 py-2 ios-input text-sm font-mono" />
-        <button id="genRoomIdBtn" type="button" class="px-3 py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)] shrink-0">隨機房號</button>
-      </div>
-      <button type="submit" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">${collab.isCloudEnabled() ? '儲存並連線此設定' : '連線並啟用雲端同步'}</button>
-      ${collab.isCloudEnabled() ? `
-        <div class="pt-2 border-t border-[var(--t-sep)] space-y-2">
-          ${ui.googlePlacesKey ? `
-            <label class="flex items-center gap-2 text-xs font-bold text-[var(--t-ink)] cursor-pointer">
-              <input id="inviteIncludeGoogleKey" type="checkbox" checked class="w-4 h-4 accent-[var(--t-primary)]" />
-              <span>邀請連結一併帶入 Google 店家金鑰</span>
-            </label>
-          ` : ''}
-          <button id="copyCloudInviteBtn" type="button" class="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">
-            ${icon('share', 15)}<span>複製家人雲端邀請連結（貼到 LINE）</span>
-          </button>
-          <div class="grid grid-cols-3 gap-1.5">
-            <button id="forcePullCloudBtn" type="button" class="py-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-bold">下載雲端</button>
-            <button id="forcePushCloudBtn" type="button" class="py-2 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-xs font-bold">上傳本機</button>
-            <button id="disconnectCloudBtn" type="button" class="py-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] text-xs font-bold">暫停同步</button>
-          </div>
-        </div>
-      ` : ''}
-    </form>
 
     <section class="ios-card p-4 space-y-2.5">
       <div class="flex items-center justify-between gap-2">
@@ -2947,11 +2864,6 @@ function openCollabModal() {
       persist(); openCollabModal();
     }
   };
-  document.getElementById('copyShareLinkBtn').onclick = async () => {
-    const { url, strippedCount } = collab.createShareUrl(workspace);
-    const tip = strippedCount > 0 ? `已複製連結（已略過 ${strippedCount} 張照片防截斷）` : '已複製分享連結，可貼到 LINE';
-    try { await navigator.clipboard.writeText(url); showToast(tip); } catch (_) { prompt('請複製連結：', url); }
-  };
   document.getElementById('exportJsonBtn').onclick = () => {
     const blob = new Blob([collab.exportJsonString(workspace)], { type: 'application/json' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'tabinote-trips-backup.json'; a.click();
@@ -2971,308 +2883,6 @@ function openCollabModal() {
     };
     reader.readAsText(file);
   };
-  const cloudForm = document.getElementById('cloudSyncForm');
-  const providerSel = document.getElementById('cloudProviderSelect');
-  const anonKeyInput = document.getElementById('cloudAnonKeyInput');
-  if (providerSel && anonKeyInput && cloudForm) {
-    const syncProviderUi = () => {
-      const isSb = providerSel.value === 'supabase';
-      anonKeyInput.classList.toggle('hidden', !isSb);
-      cloudForm.url.placeholder = isSb
-        ? 'Supabase Project URL (https://...supabase.co)'
-        : 'Firebase Realtime DB 網址 (https://...firebasedatabase.app)';
-    };
-    providerSel.onchange = syncProviderUi;
-    cloudForm.url.addEventListener('input', () => {
-      const u = cloudForm.url.value.trim();
-      if (/firebase(database\.app|io\.com)/i.test(u) && providerSel.value !== 'firebase') {
-        providerSel.value = 'firebase';
-        syncProviderUi();
-      } else if (/supabase\.co/i.test(u) && providerSel.value !== 'supabase') {
-        providerSel.value = 'supabase';
-        syncProviderUi();
-      }
-    });
-  }
-
-  const applyInviteBtn = document.getElementById('applyCloudInviteBtn');
-  const pasteInviteInput = document.getElementById('pasteCloudInviteInput');
-  if (applyInviteBtn && pasteInviteInput) {
-    applyInviteBtn.onclick = async () => {
-      const raw = pasteInviteInput.value.trim();
-      const idx = raw.indexOf('#cloud=');
-      if (idx < 0) {
-        showToast('請貼上完整的家庭邀請連結（需包含 #cloud=）');
-        return;
-      }
-      try {
-        const b64 = raw.slice(idx + 7).split(/\s/)[0];
-        const cfg = JSON.parse(decodeURIComponent(escape(atob(b64))));
-        if (!cfg?.u || !cfg?.r) throw new Error('設定不完整');
-        const provider = cfg.p === 'supabase' ? 'supabase' : 'firebase';
-        collab.saveCloudProfile({
-          name: cfg.n || '家人雲端群組',
-          provider,
-          url: cfg.u,
-          anonKey: cfg.k || '',
-          roomId: cfg.r
-        });
-        if (cfg.g) {
-          ui.googlePlacesKey = String(cfg.g).trim();
-          try { localStorage.setItem(GOOGLE_PLACES_KEY, ui.googlePlacesKey); } catch (_) {}
-        }
-        await connectAndSyncActiveCloud(applyInviteBtn, { isSwitch: false });
-      } catch (_) {
-        showToast('邀請連結格式有誤，請重新複製整串連結');
-      }
-    };
-  }
-
-  const generateRoomId = () => {
-    const yr = new Date().getFullYear();
-    const rand = Math.random().toString(36).slice(2, 8);
-    return `tabi-${yr}-${rand}`;
-  };
-
-  const genRoomIdBtn = document.getElementById('genRoomIdBtn');
-  if (genRoomIdBtn && cloudForm) {
-    genRoomIdBtn.onclick = () => {
-      cloudForm.roomId.value = generateRoomId();
-      showToast(`已產生房號：${cloudForm.roomId.value}`);
-    };
-  }
-
-  const quickNewRoomBtn = document.getElementById('quickNewRoomBtn');
-  if (quickNewRoomBtn && cloudForm) {
-    quickNewRoomBtn.onclick = () => {
-      cloudForm.profileId.value = '';
-      cloudForm.profileName.value = '';
-      cloudForm.roomId.value = generateRoomId();
-      cloudForm.profileName.focus();
-      showToast('已沿用目前資料庫並產生新房號！請輸入名稱後按「儲存並連線此設定」');
-    };
-  }
-
-  const newCloudProfileBtn = document.getElementById('newCloudProfileBtn');
-  if (newCloudProfileBtn && cloudForm) {
-    newCloudProfileBtn.onclick = () => {
-      cloudForm.profileId.value = '';
-      cloudForm.profileName.value = '';
-      cloudForm.url.value = '';
-      cloudForm.anonKey.value = '';
-      cloudForm.roomId.value = '';
-      cloudForm.profileName.focus();
-      showToast('請輸入新的雲端設定與好記名稱');
-    };
-  }
-
-  async function connectAndSyncActiveCloud(submitBtn = null, { isSwitch = false } = {}) {
-    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '連線檢查中...'; }
-    const check = await collab.pullFromCloud(0, { force: true });
-    if (!check.ok) {
-      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '重新嘗試連線'; }
-      const errHint = collab.cloudCfg.provider === 'supabase'
-        ? '無法連線，請確認 Supabase URL、Anon Key 與 trip_rooms 資料表'
-        : '無法連線，請確認 Firebase 資料庫網址與 Rules 設定';
-      showToast(errHint);
-      return;
-    }
-
-    if (check.exists && check.data) {
-      const localTs = workspace.updatedAt || 0;
-      const cloudTs = check.data.updatedAt || 0;
-      const shouldUseCloud =
-        localTs === 0 ||
-        cloudTs >= localTs ||
-        await showConfirmSheet({
-          title: '這個雲端房號已有資料',
-          message: '建議下載雲端行程，避免覆蓋旅伴排好的內容。',
-          confirmText: '下載雲端（推薦）',
-          cancelText: '用本機覆蓋'
-        });
-
-      if (shouldUseCloud) {
-        collab.createAutoSnapshot('載入雲端行程前備份', workspace);
-        workspace = check.data.state;
-        const nextTrip = getActiveTrip();
-        if (nextTrip) {
-          if (collab.cloudCfg.currentUser && nextTrip.members?.includes(collab.cloudCfg.currentUser)) {
-            nextTrip.currentUser = collab.cloudCfg.currentUser;
-          }
-          collab.updateActiveProfileCompanions(nextTrip.members, nextTrip.currentUser);
-        }
-        collab.saveLocalOnly(workspace);
-        if (collab.cloudCfg?.id) collab.saveProfileWorkspace(collab.cloudCfg.id, workspace);
-        clampSelectedDay();
-        collab.startCloudSync(() => workspace.updatedAt);
-        render();
-        ensureWeatherForSelectedDay();
-        openCollabModal();
-        showToast(`已切換「${collab.cloudCfg.name}」並載入雲端行程`);
-        return;
-      }
-    } else if (isSwitch && (workspace.updatedAt || 0) > 0) {
-      // Switching to a brand-new empty cloud room: prevent silently copying the previous group's trips!
-      const startFresh = await showConfirmSheet({
-        title: `「${collab.cloudCfg.name}」雲端目前是空的`,
-        message: '請問要建立空白新旅程，還是沿用畫面目前的行程上傳到這組雲端？',
-        confirmText: '建立空白新旅程',
-        cancelText: '沿用目前行程'
-      });
-      if (startFresh) {
-        workspace = createInitialWorkspaceState();
-        workspace.updatedAt = Date.now();
-      }
-    }
-
-    const curTrip = getActiveTrip();
-    if (curTrip) {
-      if (Array.isArray(collab.cloudCfg.members) && collab.cloudCfg.members.length > 0) {
-        curTrip.members = collab.cloudCfg.members.slice();
-        curTrip.currentUser = collab.cloudCfg.currentUser && curTrip.members.includes(collab.cloudCfg.currentUser)
-          ? collab.cloudCfg.currentUser
-          : curTrip.members[0];
-      } else {
-        collab.updateActiveProfileCompanions(curTrip.members, curTrip.currentUser);
-      }
-    }
-    workspace.updatedAt = Date.now();
-    const pushed = await collab.pushToCloud(workspace);
-    collab.saveLocalOnly(workspace);
-    if (collab.cloudCfg?.id) collab.saveProfileWorkspace(collab.cloudCfg.id, workspace);
-    collab.startCloudSync(() => workspace.updatedAt);
-    render();
-    openCollabModal();
-    showToast(pushed.ok ? `已連線「${collab.cloudCfg.name}」並同步` : '連線失敗，請檢查雲端權限設定');
-  }
-
-  box.querySelectorAll('[data-action="switch-cloud-profile"]').forEach((btn) => {
-    btn.onclick = async () => {
-      const targetId = btn.dataset.id;
-      if (targetId === collab.cloudCfg?.id) { showToast('目前已在這組雲端設定'); return; }
-      collab.createAutoSnapshot('切換雲端群組前備份', workspace);
-      if (collab.cloudCfg?.id) {
-        collab.saveProfileWorkspace(collab.cloudCfg.id, workspace);
-        if (collab.isCloudEnabled()) await collab.pushToCloud(workspace).catch(() => {});
-      }
-      const switched = collab.switchCloudProfile(targetId);
-      if (!switched) return;
-      const savedLocal = collab.loadProfileWorkspace(switched.id);
-      if (savedLocal) {
-        workspace = savedLocal;
-        collab.saveLocalOnly(workspace);
-      }
-      const curTrip = getActiveTrip();
-      if (curTrip && Array.isArray(switched.members) && switched.members.length > 0) {
-        curTrip.members = switched.members.slice();
-        curTrip.currentUser = switched.currentUser && curTrip.members.includes(switched.currentUser)
-          ? switched.currentUser
-          : curTrip.members[0];
-        collab.saveLocalOnly(workspace);
-      }
-      render();
-      await connectAndSyncActiveCloud(null, { isSwitch: !savedLocal });
-    };
-  });
-
-  box.querySelectorAll('[data-action="delete-cloud-profile"]').forEach((btn) => {
-    btn.onclick = async () => {
-      const ok = await showConfirmSheet({
-        title: '刪除雲端設定',
-        message: '確定要刪除這組雲端設定檔嗎？（不會刪除雲端上的行程資料）',
-        confirmText: '確定刪除',
-        danger: true
-      });
-      if (!ok) return;
-      collab.deleteCloudProfile(btn.dataset.id);
-      render();
-      openCollabModal();
-      showToast('已刪除雲端設定');
-    };
-  });
-
-  cloudForm.onsubmit = async (e) => {
-    e.preventDefault();
-    const submitBtn = e.target.querySelector('button[type="submit"]');
-    const provider = e.target.provider.value;
-    const urlVal = e.target.url.value.trim();
-    const anonKeyVal = e.target.anonKey.value.trim();
-    const roomVal = e.target.roomId.value.trim();
-    const nameVal = e.target.profileName.value.trim();
-    const idVal = e.target.profileId.value.trim();
-
-    if (!urlVal || !roomVal || (provider === 'supabase' && !anonKeyVal)) {
-      showToast(provider === 'supabase' ? '請填寫 Supabase URL、Anon Key 與房號' : '請填寫資料庫網址與房號');
-      return;
-    }
-
-    collab.saveCloudProfile({
-      id: idVal || undefined,
-      name: nameVal || (provider === 'supabase' ? 'Supabase 雲端' : 'Firebase 雲端'),
-      provider,
-      url: urlVal,
-      anonKey: anonKeyVal,
-      roomId: roomVal,
-      members: idVal ? undefined : trip.members.slice(),
-      currentUser: idVal ? undefined : trip.currentUser
-    });
-    await connectAndSyncActiveCloud(submitBtn);
-  };
-
-  const copyCloudInviteBtn = document.getElementById('copyCloudInviteBtn');
-  if (copyCloudInviteBtn) {
-    copyCloudInviteBtn.onclick = async () => {
-      const includeGoogle = document.getElementById('inviteIncludeGoogleKey')?.checked;
-      const inviteUrl = collab.createCloudInviteUrl({ googleKey: includeGoogle ? ui.googlePlacesKey : '' });
-      if (!inviteUrl) return;
-      try {
-        await navigator.clipboard.writeText(inviteUrl);
-        showToast('已複製邀請連結！傳到 LINE 讓家人點開即可自動同步');
-      } catch (_) {
-        prompt('請複製連結傳給家人：', inviteUrl);
-      }
-    };
-  }
-  const forcePullCloudBtn = document.getElementById('forcePullCloudBtn');
-  if (forcePullCloudBtn) {
-    forcePullCloudBtn.onclick = async () => {
-      const ok = await collab.syncOnce({ force: true, silent: true });
-      if (ok) { ensureWeatherForSelectedDay(); openCollabModal(); showToast('已下載雲端最新行程'); }
-      else showToast('雲端目前沒有資料或連線失敗');
-    };
-  }
-  const forcePushCloudBtn = document.getElementById('forcePushCloudBtn');
-  if (forcePushCloudBtn) {
-    forcePushCloudBtn.onclick = async () => {
-      const ok = await showConfirmSheet({
-        title: '上傳覆蓋雲端',
-        message: '確定要用這支手機目前的內容覆蓋雲端嗎？',
-        confirmText: '確定覆蓋',
-        danger: true
-      });
-      if (!ok) return;
-      workspace.updatedAt = Date.now();
-      collab.saveLocalOnly(workspace);
-      const res = await collab.pushToCloud(workspace);
-      showToast(res.ok ? '已上傳本機行程到雲端' : '上傳失敗，請檢查網路或 Firebase 規則');
-    };
-  }
-  const disconnectCloudBtn = document.getElementById('disconnectCloudBtn');
-  if (disconnectCloudBtn) {
-    disconnectCloudBtn.onclick = async () => {
-      const ok = await showConfirmSheet({
-        title: '暫停雲端同步',
-        message: '暫停後修改只會存在這支手機，不再自動同步。確定嗎？',
-        confirmText: '暫停同步',
-        danger: true
-      });
-      if (!ok) return;
-      collab.disconnectCloud();
-      render();
-      openCollabModal();
-      showToast('已暫停雲端同步');
-    };
-  }
   const manualSnapshotBtn = document.getElementById('manualSnapshotBtn');
   if (manualSnapshotBtn) {
     manualSnapshotBtn.onclick = () => {
@@ -5163,7 +4773,7 @@ fsCloud.init(async (user) => {
   }
   render();
   const modal = document.getElementById('modalOverlay');
-  if (modal && !modal.classList.contains('hidden') && document.getElementById('cloudSyncForm')) {
+  if (modal && !modal.classList.contains('hidden') && (document.getElementById('fsGoogleSignInBtn') || document.getElementById('fsNicknameForm'))) {
     openCollabModal();
   }
 });
