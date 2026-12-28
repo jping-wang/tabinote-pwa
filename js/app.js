@@ -22,7 +22,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v53';
+const APP_VERSION = 'v54';
 
 const RELEASE_NOTES = [
   {
@@ -1315,6 +1315,22 @@ function renderItinerary() {
       `).join('')}
     </div>
 
+    <!-- 1-Tap High-Frequency Travel Shortcuts -->
+    <div class="flex gap-1.5 overflow-x-auto hide-scrollbar pb-0.5">
+      <button type="button" data-action="quick-emergency" class="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-danger)] shadow-sm active:scale-95 transition">
+        ${icon('car', 14)}<span>司機卡</span>
+      </button>
+      <button type="button" data-action="quick-tickets" class="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-tint-text)] shadow-sm active:scale-95 transition">
+        ${icon('ticket', 14)}<span>票券夾</span>
+      </button>
+      <button type="button" data-action="quick-phrase" class="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-accent-text)] shadow-sm active:scale-95 transition">
+        ${icon('message', 14)}<span>溝通卡</span>
+      </button>
+      <button type="button" data-action="quick-ai-route" class="shrink-0 inline-flex items-center gap-1 px-3 py-2 rounded-full bg-[var(--t-tint)] border border-[var(--t-primary)]/30 text-xs font-extrabold text-[var(--t-tint-text)] shadow-sm active:scale-95 transition">
+        ${icon('sparkles', 14)}<span>AI 順路</span>
+      </button>
+    </div>
+
     <!-- Ambient Today Overview Card (Cities + Landmark Watermark + Weather + Route) -->
     <section class="ambient-hero-card p-3.5 space-y-2.5">
       <div class="ambient-hero-wm">${getLandmarkWatermarkSvg(profile.code)}</div>
@@ -1665,6 +1681,9 @@ function renderShopping() {
           <input id="priceKeywordInput" type="text" value="${esc(ui.priceKeyword)}" placeholder="搜尋${esc(profile.name)}商品比價..." class="w-full pl-3.5 pr-3 py-2.5 ios-input text-sm font-semibold" />
         </div>
         ${ui.priceKeyword ? `<button data-action="clear-keyword" class="px-3 rounded-xl bg-[var(--t-bg)] text-[var(--t-muted)] text-xs font-bold">清除</button>` : ''}
+        <button type="button" data-action="quick-ai-translate" class="shrink-0 inline-flex items-center gap-1 px-3 py-2.5 rounded-xl bg-[var(--t-tint)] border border-[var(--t-primary)]/30 text-[var(--t-tint-text)] text-xs font-extrabold active:scale-95 transition">
+          ${icon('sparkles', 14)}<span>翻標籤</span>
+        </button>
       </div>
       <div class="flex gap-1.5 overflow-x-auto hide-scrollbar">
         ${(profile.quickKeywords || []).slice(0, 6).map((k) => `
@@ -1859,14 +1878,17 @@ function renderExpenses() {
       ` : ''}
     </section>
 
-    <!-- Two Clean Action Buttons (Keep Forms Collapsed Until Needed) -->
-    <div class="grid grid-cols-2 gap-2">
-      <button type="button" data-action="toggle-add-expense" class="inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-extrabold shadow-sm transition ${
+    <!-- Three Clean Action Buttons (Keep Forms Collapsed Until Needed) -->
+    <div class="grid grid-cols-3 gap-2">
+      <button type="button" data-action="toggle-add-expense" class="inline-flex items-center justify-center gap-1 py-3 rounded-2xl text-xs font-extrabold shadow-sm transition ${
         ui.showAddExpense ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)] border border-[var(--t-primary)]' : 'kyoto-btn-primary'
-      }">${icon('plus', 16)}<span>${ui.showAddExpense ? '收起記帳' : '記一筆花費'}</span></button>
-      <button type="button" data-action="toggle-converter" class="inline-flex items-center justify-center gap-1.5 py-3 rounded-2xl text-sm font-extrabold border border-[var(--t-sep)] transition ${
+      }">${icon('plus', 15)}<span>${ui.showAddExpense ? '收起' : '記一筆'}</span></button>
+      <button type="button" data-action="quick-ai-receipt" class="inline-flex items-center justify-center gap-1 py-3 rounded-2xl text-xs font-extrabold bg-[var(--t-tint)] text-[var(--t-tint-text)] border border-[var(--t-primary)]/30 shadow-sm active:scale-95 transition">
+        ${icon('camera', 15)}<span>拍收據</span>
+      </button>
+      <button type="button" data-action="toggle-converter" class="inline-flex items-center justify-center gap-1 py-3 rounded-2xl text-xs font-extrabold border border-[var(--t-sep)] transition ${
         ui.showConverter ? 'bg-[var(--t-tint)] text-[var(--t-tint-text)] border-[var(--t-primary)]' : 'bg-[var(--t-card)] text-[var(--t-ink)]'
-      }">${icon('exchange', 16)}<span>匯率計算機</span></button>
+      }">${icon('exchange', 15)}<span>匯率</span></button>
     </div>
 
     ${ui.showConverter ? `
@@ -2163,76 +2185,72 @@ function openToolboxModal() {
       <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">關閉</button>
     </div>
 
-    <div class="grid grid-cols-2 gap-2.5">
-      <button type="button" id="tbPhrase" class="ios-card p-4 text-left space-y-2 active:scale-[0.98] transition">
-        <div class="w-10 h-10 rounded-2xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] flex items-center justify-center">${icon('message', 22)}</div>
+    <button type="button" id="tbAiAssistant" class="w-full ios-card p-4 flex items-center justify-between text-left active:scale-[0.99] transition border-2 border-[var(--t-primary)]/40 bg-[var(--t-tint)]/45">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-2xl bg-[var(--t-primary)] text-white flex items-center justify-center shrink-0 shadow-sm">${icon('sparkles', 22)}</div>
         <div>
-          <div class="text-base font-extrabold text-[var(--t-ink)]">${esc(profile.phraseLabel)}</div>
-          <div class="text-xs text-[var(--t-muted)]">大字出示與語音發音</div>
+          <div class="text-base font-extrabold text-[var(--t-ink)]">AI 旅遊助手（Gemini）</div>
+          <div class="text-xs text-[var(--t-muted)]">拍菜單／藥妝翻譯・收據自動記帳・訂房信匯入</div>
         </div>
-      </button>
+      </div>
+      <span class="text-xs font-extrabold text-[var(--t-primary)] shrink-0">開啟 ›</span>
+    </button>
 
-      <button type="button" id="tbEmergency" class="ios-card p-4 text-left space-y-2 active:scale-[0.98] transition">
-        <div class="w-10 h-10 rounded-2xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] flex items-center justify-center">${icon('car', 22)}</div>
-        <div>
-          <div class="text-base font-extrabold text-[var(--t-ink)]">回飯店與緊急</div>
-          <div class="text-xs text-[var(--t-muted)]">司機卡與報警急救</div>
-        </div>
-      </button>
+    <div class="space-y-1.5">
+      <div class="text-xs font-extrabold text-[var(--t-muted)] px-1">旅途急用與常用</div>
+      <div class="grid grid-cols-3 gap-2">
+        <button type="button" id="tbPhrase" class="ios-card p-3 text-center space-y-1.5 active:scale-[0.98] transition">
+          <div class="w-10 h-10 mx-auto rounded-2xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] flex items-center justify-center">${icon('message', 20)}</div>
+          <div class="text-xs font-extrabold text-[var(--t-ink)]">${esc(profile.phraseLabel)}</div>
+        </button>
 
-      <button type="button" id="tbTickets" class="ios-card p-4 text-left space-y-2 active:scale-[0.98] transition">
-        <div class="w-10 h-10 rounded-2xl bg-[var(--t-tint)] text-[var(--t-tint-text)] flex items-center justify-center">${icon('ticket', 22)}</div>
-        <div>
-          <div class="text-base font-extrabold text-[var(--t-ink)]">常用票券夾</div>
-          <div class="text-xs text-[var(--t-muted)]">入境 QR 與交通票</div>
-        </div>
-      </button>
+        <button type="button" id="tbEmergency" class="ios-card p-3 text-center space-y-1.5 active:scale-[0.98] transition">
+          <div class="w-10 h-10 mx-auto rounded-2xl bg-[var(--t-danger-bg)] text-[var(--t-danger)] flex items-center justify-center">${icon('car', 20)}</div>
+          <div class="text-xs font-extrabold text-[var(--t-ink)]">司機卡／緊急</div>
+        </button>
 
-      <button type="button" id="tbPacking" class="ios-card p-4 text-left space-y-2 active:scale-[0.98] transition">
-        <div class="w-10 h-10 rounded-2xl bg-[var(--t-bg)] text-[var(--t-tint-text)] flex items-center justify-center">${icon('checklist', 22)}</div>
-        <div>
-          <div class="text-base font-extrabold text-[var(--t-ink)]">出發行李單</div>
-          <div class="text-xs text-[var(--t-muted)]">已備妥 ${packedCount}/${totalPack} 項</div>
-        </div>
-      </button>
+        <button type="button" id="tbTickets" class="ios-card p-3 text-center space-y-1.5 active:scale-[0.98] transition">
+          <div class="w-10 h-10 mx-auto rounded-2xl bg-[var(--t-tint)] text-[var(--t-tint-text)] flex items-center justify-center">${icon('ticket', 20)}</div>
+          <div class="text-xs font-extrabold text-[var(--t-ink)]">常用票券夾</div>
+        </button>
+      </div>
+    </div>
 
-      <button type="button" id="tbCollab" class="ios-card p-4 text-left space-y-2 active:scale-[0.98] transition">
-        <div class="w-10 h-10 rounded-2xl bg-[var(--t-tint)] text-[var(--t-primary)] flex items-center justify-center">${icon('users', 22)}</div>
-        <div>
-          <div class="text-base font-extrabold text-[var(--t-ink)]">共同編輯</div>
-          <div class="text-xs text-[var(--t-muted)]">旅伴同步與備份</div>
-        </div>
-      </button>
-
-      <button type="button" id="tbCopyLine" class="ios-card p-4 text-left space-y-2 active:scale-[0.98] transition">
-        <div class="w-10 h-10 rounded-2xl bg-[var(--t-bg)] text-[var(--t-ink)] flex items-center justify-center">${icon('copy', 22)}</div>
-        <div>
-          <div class="text-base font-extrabold text-[var(--t-ink)]">複製貼 LINE</div>
-          <div class="text-xs text-[var(--t-muted)]">輸出整趟純文字行程</div>
-        </div>
-      </button>
-
-      <button type="button" id="tbPrintPdf" class="col-span-2 ios-card px-4 py-3 flex items-center justify-between text-left active:scale-[0.99] transition">
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-2xl bg-[var(--t-tint)] text-[var(--t-tint-text)] flex items-center justify-center shrink-0">${icon('download', 18)}</div>
-          <div>
-            <div class="text-sm font-extrabold text-[var(--t-ink)]">列印／匯出 PDF 行程表</div>
-            <div class="text-xs text-[var(--t-muted)]">乾淨排版含飯店地址電話，方便印給長輩看</div>
+    <div class="space-y-1.5">
+      <div class="text-xs font-extrabold text-[var(--t-muted)] px-1">行前準備與分享</div>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" id="tbPacking" class="ios-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
+          <div class="w-9 h-9 rounded-xl bg-[var(--t-bg)] text-[var(--t-tint-text)] flex items-center justify-center shrink-0">${icon('checklist', 18)}</div>
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-[var(--t-ink)]">出發行李單</div>
+            <div class="text-xs text-[var(--t-muted)]">已備妥 ${packedCount}/${totalPack}</div>
           </div>
-        </div>
-        <span class="text-xs font-extrabold text-[var(--t-primary)]">預覽 ›</span>
-      </button>
+        </button>
 
-      <button type="button" id="tbAiAssistant" class="col-span-2 ios-card px-4 py-3 flex items-center justify-between text-left active:scale-[0.99] transition border border-[var(--t-primary)]/30">
-        <div class="flex items-center gap-3">
-          <div class="w-9 h-9 rounded-2xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] flex items-center justify-center shrink-0">${icon('sparkles', 18)}</div>
-          <div>
-            <div class="text-sm font-extrabold text-[var(--t-ink)]">AI 旅遊助手（Gemini）</div>
-            <div class="text-xs text-[var(--t-muted)]">貼上訂房／機票信自動匯入・檢查當日路線順路度</div>
+        <button type="button" id="tbCollab" class="ios-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
+          <div class="w-9 h-9 rounded-xl bg-[var(--t-tint)] text-[var(--t-primary)] flex items-center justify-center shrink-0">${icon('users', 18)}</div>
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-[var(--t-ink)]">共同編輯</div>
+            <div class="text-xs text-[var(--t-muted)]">同步與備份</div>
           </div>
-        </div>
-        <span class="text-xs font-extrabold text-[var(--t-primary)]">開啟 ›</span>
-      </button>
+        </button>
+
+        <button type="button" id="tbCopyLine" class="ios-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
+          <div class="w-9 h-9 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] flex items-center justify-center shrink-0">${icon('copy', 18)}</div>
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-[var(--t-ink)]">複製貼 LINE</div>
+            <div class="text-xs text-[var(--t-muted)]">純文字行程</div>
+          </div>
+        </button>
+
+        <button type="button" id="tbPrintPdf" class="ios-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
+          <div class="w-9 h-9 rounded-xl bg-[var(--t-bg)] text-[var(--t-tint-text)] flex items-center justify-center shrink-0">${icon('download', 18)}</div>
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-[var(--t-ink)]">列印／存 PDF</div>
+            <div class="text-xs text-[var(--t-muted)]">長輩友善排版</div>
+          </div>
+        </button>
+      </div>
     </div>
 
     <!-- Country Travel Tips neatly inside Toolbox -->
@@ -2261,11 +2279,11 @@ function openToolboxModal() {
   document.getElementById('tbCollab').onclick = openCollabModal;
   document.getElementById('tbCopyLine').onclick = () => { modal.classList.add('hidden'); copyPlainTextItinerary(); };
   document.getElementById('tbPrintPdf').onclick = () => { modal.classList.add('hidden'); openPrintableItinerary(); };
-  document.getElementById('tbAiAssistant').onclick = openAiAssistantModal;
+  document.getElementById('tbAiAssistant').onclick = () => openAiAssistantModal('');
   document.getElementById('tbReleaseNotes').onclick = openReleaseNotesModal;
 }
 
-function openAiAssistantModal() {
+function openAiAssistantModal(focusSection = '') {
   const modal = document.getElementById('modalOverlay');
   const box = document.getElementById('modalContent');
   const trip = getActiveTrip();
@@ -2291,7 +2309,7 @@ function openAiAssistantModal() {
         <span id="aiQuotaBadge" class="font-mono">每日上限 20 次</span>
       </div>
 
-      <section class="ios-card p-4 space-y-2.5">
+      <section id="aiSecTranslate" class="ios-card p-4 space-y-2.5 ${focusSection === 'translate' ? 'border-2 border-[var(--t-primary)]' : ''}">
         <div class="text-sm font-extrabold text-[var(--t-ink)]">1. 拍照翻菜單／藥妝標籤</div>
         <div class="grid grid-cols-2 gap-1.5">
           <label class="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)] cursor-pointer">
@@ -2306,7 +2324,7 @@ function openAiAssistantModal() {
         <div id="aiTranslateResult" class="hidden text-xs leading-relaxed text-[var(--t-ink)] bg-[var(--t-bg)] p-3 rounded-xl whitespace-pre-wrap"></div>
       </section>
 
-      <section class="ios-card p-4 space-y-2.5">
+      <section id="aiSecReceipt" class="ios-card p-4 space-y-2.5 ${focusSection === 'receipt' ? 'border-2 border-[var(--t-primary)]' : ''}">
         <div class="text-sm font-extrabold text-[var(--t-ink)]">2. 收據拍照自動記帳</div>
         <label class="block w-full text-center py-2.5 rounded-xl kyoto-btn-primary text-xs font-extrabold cursor-pointer">
           選擇／拍攝收據照片
@@ -2315,14 +2333,14 @@ function openAiAssistantModal() {
         <div id="aiReceiptResult" class="hidden space-y-2 pt-2 border-t border-[var(--t-sep)]"></div>
       </section>
 
-      <section class="ios-card p-4 space-y-2.5">
+      <section id="aiSecEmail" class="ios-card p-4 space-y-2.5 ${focusSection === 'email' ? 'border-2 border-[var(--t-primary)]' : ''}">
         <div class="text-sm font-extrabold text-[var(--t-ink)]">3. 貼上訂房信／機票確認信自動匯入</div>
         <textarea id="aiEmailInput" rows="4" placeholder="貼上訂房確認信、機票行程單或餐廳預約文字..." class="w-full px-3 py-2.5 ios-input text-xs leading-relaxed"></textarea>
         <button id="aiParseBtn" type="button" class="w-full py-2.5 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-[var(--t-ink)] text-sm font-extrabold">AI 解析並預覽</button>
         <div id="aiParseResult" class="hidden space-y-2 pt-2 border-t border-[var(--t-sep)]"></div>
       </section>
 
-      <section class="ios-card p-4 space-y-2.5">
+      <section id="aiSecRoute" class="ios-card p-4 space-y-2.5 ${focusSection === 'route' ? 'border-2 border-[var(--t-primary)]' : ''}">
         <div class="text-sm font-extrabold text-[var(--t-ink)]">4. 檢查 Day ${day?.dayNumber || 1} 路線順路度</div>
         <p class="text-xs text-[var(--t-muted)]">目前日期：${esc(day?.date || '')}（${esc(dayCities.join('、') || '未指定城市')}）· 共 ${(day?.items || []).length} 個項目</p>
         <button id="aiCheckRouteBtn" type="button" class="w-full py-2.5 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] border border-[var(--t-primary)]/30 text-sm font-extrabold">檢查今天順路度</button>
@@ -2334,6 +2352,11 @@ function openAiAssistantModal() {
   modal.classList.remove('hidden');
   document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
   modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+  if (focusSection) {
+    const idMap = { translate: 'aiSecTranslate', receipt: 'aiSecReceipt', email: 'aiSecEmail', route: 'aiSecRoute' };
+    const target = document.getElementById(idMap[focusSection] || '');
+    if (target) setTimeout(() => { try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {} }, 80);
+  }
 
   const goLogin = document.getElementById('aiGoLoginBtn');
   if (goLogin) goLogin.onclick = openCollabModal;
@@ -4878,6 +4901,12 @@ function bindDynamicEvents() {
   if (expFilterMemberSel) expFilterMemberSel.onchange = () => { ui.expenseFilterMember = expFilterMemberSel.value; render(); };
   const expFilterCatSel = document.getElementById('expFilterCatSel');
   if (expFilterCatSel) expFilterCatSel.onchange = () => { ui.expenseFilterCat = expFilterCatSel.value; render(); };
+  main.querySelectorAll('[data-action="quick-emergency"]').forEach((btn) => { btn.onclick = () => openEmergencyModal(null); });
+  main.querySelectorAll('[data-action="quick-tickets"]').forEach((btn) => { btn.onclick = openTicketsModal; });
+  main.querySelectorAll('[data-action="quick-phrase"]').forEach((btn) => { btn.onclick = () => openPhraseModal(null); });
+  main.querySelectorAll('[data-action="quick-ai-route"]').forEach((btn) => { btn.onclick = () => openAiAssistantModal('route'); });
+  main.querySelectorAll('[data-action="quick-ai-translate"]').forEach((btn) => { btn.onclick = () => openAiAssistantModal('translate'); });
+  main.querySelectorAll('[data-action="quick-ai-receipt"]').forEach((btn) => { btn.onclick = () => openAiAssistantModal('receipt'); });
   main.querySelectorAll('[data-action="toggle-add-expense"]').forEach((btn) => { btn.onclick = () => { ui.showAddExpense = !ui.showAddExpense; if (ui.showAddExpense) ui.showConverter = false; render(); }; });
   main.querySelectorAll('[data-action="toggle-converter"]').forEach((btn) => { btn.onclick = () => { ui.showConverter = !ui.showConverter; if (ui.showConverter) ui.showAddExpense = false; render(); }; });
   const refreshRateBtn = main.querySelector('[data-action="refresh-rate"]');
