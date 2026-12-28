@@ -4,6 +4,9 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js';
@@ -292,6 +295,34 @@ export class FirebaseCloudEngine {
     const cred = await signInWithPopup(this.auth, provider);
     this.user = cred.user;
     return cred.user;
+  }
+
+  async signInWithEmail(email, password) {
+    const cred = await signInWithEmailAndPassword(this.auth, String(email || '').trim(), String(password || ''));
+    this.user = cred.user;
+    return cred.user;
+  }
+
+  async registerWithEmail(email, password, nickname = '') {
+    const cleanNick = String(nickname || '').trim().slice(0, 40);
+    if (cleanNick) this._saveNickname(cleanNick);
+    const cred = await createUserWithEmailAndPassword(this.auth, String(email || '').trim(), String(password || ''));
+    this.user = cred.user;
+    if (cleanNick) {
+      try {
+        await setDoc(doc(this.db, 'users', cred.user.uid), {
+          displayName: cleanNick,
+          email: cred.user.email || '',
+          photoURL: '',
+          updatedAt: Date.now()
+        }, { merge: true });
+      } catch (_) {}
+    }
+    return cred.user;
+  }
+
+  async resetPassword(email) {
+    await sendPasswordResetEmail(this.auth, String(email || '').trim());
   }
 
   async signOutUser() {

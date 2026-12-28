@@ -21,7 +21,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v48';
+const APP_VERSION = 'v49';
 
 const RELEASE_NOTES = [
   {
@@ -2437,11 +2437,28 @@ function openCollabModal() {
       </div>
 
       ${!fsCloud.isSignedIn() ? `
-        ${pendingFsInvite ? `<div class="p-2.5 rounded-xl bg-[var(--t-tint)] text-xs font-bold text-[var(--t-tint-text)]">偵測到群組邀請連結！登入 Google 帳號後即可自動加入。</div>` : ''}
+        ${pendingFsInvite ? `<div class="p-2.5 rounded-xl bg-[var(--t-tint)] text-xs font-bold text-[var(--t-tint-text)]">偵測到群組邀請連結！登入後即可自動加入。</div>` : ''}
         <p class="text-xs text-[var(--t-muted)] leading-relaxed">
-          登入後即可使用 <strong>Cloud Firestore</strong> 結構化即時同步與安全權限控管（只有群組成員可讀寫）；未登入仍可純本機離線使用。
+          支援 <strong>Google</strong> 或 <strong>Email</strong> 登入以使用 Cloud Firestore 即時同步（未登入仍可純本機離線使用）。
         </p>
         <button id="fsGoogleSignInBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">使用 Google 帳號登入</button>
+        <div class="flex items-center gap-2 text-xs text-[var(--t-muted)] py-0.5">
+          <div class="flex-1 h-px bg-[var(--t-sep)]"></div>
+          <span>或使用 Email</span>
+          <div class="flex-1 h-px bg-[var(--t-sep)]"></div>
+        </div>
+        <form id="fsEmailAuthForm" class="space-y-2">
+          <input name="email" type="email" autocomplete="email" placeholder="Email 信箱（iCloud / Yahoo / Outlook 皆可）" required class="w-full px-3 py-2 ios-input text-xs font-semibold" />
+          <input name="password" type="password" autocomplete="current-password" minlength="6" placeholder="密碼（至少 6 碼）" required class="w-full px-3 py-2 ios-input text-xs font-semibold" />
+          <input name="nickname" type="text" maxlength="40" placeholder="顯示暱稱（新註冊時選填，例：小明）" class="w-full px-3 py-2 ios-input text-xs" />
+          <div class="grid grid-cols-2 gap-2">
+            <button id="fsEmailSignInBtn" type="submit" class="py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold">Email 登入</button>
+            <button id="fsEmailRegisterBtn" type="button" class="py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)]">註冊新帳號</button>
+          </div>
+          <div class="text-right">
+            <button id="fsResetPasswordBtn" type="button" class="text-xs font-bold text-[var(--t-muted)] underline">忘記密碼？寄送重設信</button>
+          </div>
+        </form>
       ` : `
         <div class="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-[var(--t-bg)]">
           <div class="flex items-center gap-2.5 min-w-0">
@@ -2623,6 +2640,89 @@ function openCollabModal() {
         fsSignInBtn.textContent = '使用 Google 帳號登入';
       }
     };
+  }
+
+  const emailAuthErrText = (err) => {
+    switch (err?.code) {
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return 'Email 或密碼不正確';
+      case 'auth/email-already-in-use':
+        return '此 Email 已經註冊過，請直接點「Email 登入」';
+      case 'auth/weak-password':
+        return '密碼至少需要 6 個字元';
+      case 'auth/invalid-email':
+        return 'Email 格式不正確';
+      case 'auth/operation-not-allowed':
+        return '請先到 Firebase Console 啟用 Email/Password 登入';
+      default:
+        return err?.message || '操作失敗，請稍後再試';
+    }
+  };
+
+  const fsEmailForm = document.getElementById('fsEmailAuthForm');
+  if (fsEmailForm) {
+    fsEmailForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const email = e.target.email.value.trim();
+      const password = e.target.password.value;
+      const btn = document.getElementById('fsEmailSignInBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '登入中...'; }
+      try {
+        await fsCloud.signInWithEmail(email, password);
+        showToast('Email 登入成功！');
+      } catch (err) {
+        console.warn('Email sign-in failed:', err);
+        showToast(emailAuthErrText(err));
+        if (btn) { btn.disabled = false; btn.textContent = 'Email 登入'; }
+      }
+    };
+
+    const fsRegBtn = document.getElementById('fsEmailRegisterBtn');
+    if (fsRegBtn) {
+      fsRegBtn.onclick = async () => {
+        const email = fsEmailForm.email.value.trim();
+        const password = fsEmailForm.password.value;
+        const nickname = fsEmailForm.nickname.value.trim();
+        if (!email || !password || password.length < 6) {
+          showToast('請輸入有效的 Email 與至少 6 碼密碼');
+          return;
+        }
+        fsRegBtn.disabled = true;
+        fsRegBtn.textContent = '註冊中...';
+        try {
+          await fsCloud.registerWithEmail(email, password, nickname);
+          showToast('註冊並登入成功！');
+        } catch (err) {
+          console.warn('Email register failed:', err);
+          showToast(emailAuthErrText(err));
+          fsRegBtn.disabled = false;
+          fsRegBtn.textContent = '註冊新帳號';
+        }
+      };
+    }
+
+    const fsResetBtn = document.getElementById('fsResetPasswordBtn');
+    if (fsResetBtn) {
+      fsResetBtn.onclick = async () => {
+        const email = fsEmailForm.email.value.trim();
+        if (!email) {
+          showToast('請先輸入你的 Email 信箱');
+          fsEmailForm.email.focus();
+          return;
+        }
+        fsResetBtn.disabled = true;
+        try {
+          await fsCloud.resetPassword(email);
+          showToast('已寄出重設密碼信，請至信箱查收');
+        } catch (err) {
+          showToast(emailAuthErrText(err));
+        } finally {
+          fsResetBtn.disabled = false;
+        }
+      };
+    }
   }
 
   const fsSignOutBtn = document.getElementById('fsSignOutBtn');
