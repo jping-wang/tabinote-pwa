@@ -362,7 +362,7 @@ function updateSyncStatusDot() {
   const dot = document.getElementById('headerCloudDot');
   const btn = document.getElementById('headerSyncBtn');
   if (!dot) return;
-  dot.classList.remove('bg-[var(--t-primary)]', 'bg-emerald-500', 'bg-amber-500', 'bg-red-500');
+  dot.classList.remove('bg-[var(--t-primary)]', 'bg-emerald-500', 'bg-amber-500', 'bg-red-500', 'bg-stone-400');
   if (fsCloud.isActive()) {
     const status = fsCloud.getSyncStatus();
     if (status === 'synced') {
@@ -375,9 +375,15 @@ function updateSyncStatusDot() {
       dot.classList.add('bg-amber-500');
       if (btn) btn.title = status === 'offline' ? '離線模式（連線後自動同步）' : '同步中 / 待上傳變更';
     }
-  } else {
+  } else if (collab.isCloudEnabled()) {
     dot.classList.add('bg-[var(--t-primary)]');
     if (btn) btn.title = '點此立即雙向同步';
+  } else if (fsCloud.isSignedIn()) {
+    dot.classList.add('bg-amber-500');
+    if (btn) btn.title = '已登入，點此建立或加入同步群組';
+  } else {
+    dot.classList.add('bg-stone-400');
+    if (btn) btn.title = '尚未啟用雲端同步（點此登入設定）';
   }
 }
 
@@ -4252,7 +4258,7 @@ function render() {
   document.getElementById('headerTripTitle').textContent = `${profile.flag} ${trip.tripTitle}`;
   document.getElementById('headerDateRange').textContent = `${greeting}${statusText ? ` · ${statusText}` : ` · ${formatShortRange(trip.startDate, trip.endDate)}`}`;
   const syncBtn = document.getElementById('headerSyncBtn');
-  if (syncBtn) syncBtn.classList.toggle('hidden', !(collab.isCloudEnabled() || fsCloud.isActive()));
+  if (syncBtn) syncBtn.classList.remove('hidden');
   updateSyncStatusDot();
   updateHeaderClock();
 
@@ -4962,6 +4968,10 @@ if (openSearchBtn) openSearchBtn.onclick = openGlobalSearchModal;
 const headerSyncBtn = document.getElementById('headerSyncBtn');
 if (headerSyncBtn) {
   headerSyncBtn.onclick = async () => {
+    if (!fsCloud.isActive() && !collab.isCloudEnabled()) {
+      openCollabModal();
+      return;
+    }
     const iconEl = document.getElementById('headerSyncIcon');
     if (iconEl) iconEl.classList.add('animate-spin');
     headerSyncBtn.disabled = true;
