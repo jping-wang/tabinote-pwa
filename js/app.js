@@ -12,8 +12,9 @@ import {
 } from './data.js';
 import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd, fetchNearbyPlaces, fetchGoogleNearbyPlaces } from './api.js';
 import { getLocalGreeting, getLandmarkWatermarkSvg } from './countries.js';
-import { CollabEngine, calculateSplitSettlements } from './collab.js';
+import { CollabEngine, calculateSplitSettlements, mergeWorkspaces } from './collab.js';
 import { FirebaseCloudEngine } from './firebase-cloud.js';
+import { openPrintableItineraryWindow } from './print.js';
 import { icon } from './icons.js';
 
 const FONT_PREF_KEY = 'tabinote_font_xlarge_v1';
@@ -21,7 +22,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v52';
+const APP_VERSION = 'v53';
 
 const RELEASE_NOTES = [
   {
@@ -367,23 +368,78 @@ function updateSyncStatusDot() {
     const status = fsCloud.getSyncStatus();
     if (status === 'synced') {
       dot.classList.add('bg-emerald-500');
-      if (btn) btn.title = 'Firestore 已連線同步（點此立即同步）';
+      if (btn) {
+        btn.title = 'Firestore 已連線同步（點此立即同步）';
+        btn.setAttribute('aria-label', '同步狀態：已連線同步完成，點此立即同步');
+      }
     } else if (status === 'error') {
       dot.classList.add('bg-red-500');
-      if (btn) btn.title = `同步異常：${fsCloud.lastError || '請檢查網路或權限'}`;
+      if (btn) {
+        btn.title = `同步異常：${fsCloud.lastError || '請檢查網路或權限'}`;
+        btn.setAttribute('aria-label', `同步狀態：發生錯誤，${fsCloud.lastError || '請檢查網路或權限'}`);
+      }
     } else {
       dot.classList.add('bg-amber-500');
-      if (btn) btn.title = status === 'offline' ? '離線模式（連線後自動同步）' : '同步中 / 待上傳變更';
+      const msg = status === 'offline' ? '離線模式（連線後自動同步）' : '同步中／待上傳變更';
+      if (btn) {
+        btn.title = msg;
+        btn.setAttribute('aria-label', `同步狀態：${msg}`);
+      }
     }
   } else if (collab.isCloudEnabled()) {
     dot.classList.add('bg-[var(--t-primary)]');
-    if (btn) btn.title = '點此立即雙向同步';
+    if (btn) {
+      btn.title = '點此立即雙向同步';
+      btn.setAttribute('aria-label', '同步狀態：舊版雲端，點此立即同步');
+    }
   } else if (fsCloud.isSignedIn()) {
     dot.classList.add('bg-amber-500');
-    if (btn) btn.title = '已登入，點此建立或加入同步群組';
+    if (btn) {
+      btn.title = '已登入，點此建立或加入同步群組';
+      btn.setAttribute('aria-label', '同步狀態：已登入但尚未選擇群組，點此開啟設定');
+    }
   } else {
     dot.classList.add('bg-stone-400');
-    if (btn) btn.title = '尚未啟用雲端同步（點此登入設定）';
+    if (btn) {
+      btn.title = '尚未啟用雲端同步（點此登入設定）';
+      btn.setAttribute('aria-label', '同步狀態：尚未啟用，點此登入設定');
+    }
+  }
+}
+
+function showCopySheet(title, text) {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  if (!modal || !box) return;
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-base font-extrabold text-[var(--t-ink)]">${esc(title || '複製內容')}</h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">完成</button>
+    </div>
+    <div class="ios-card p-3 space-y-2.5">
+      <p class="text-xs text-[var(--t-muted)]">點擊下方按鈕即可全選並複製：</p>
+      <textarea id="copySheetArea" readonly rows="6" class="w-full px-3 py-2.5 ios-input text-xs font-mono leading-relaxed">${esc(text || '')}</textarea>
+      <button id="copySheetBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">全選並複製</button>
+    </div>
+  `;
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+  const area = document.getElementById('copySheetArea');
+  const btn = document.getElementById('copySheetBtn');
+  if (area) setTimeout(() => { try { area.focus(); area.select(); } catch (_) {} }, 50);
+  if (btn && area) {
+    btn.onclick = async () => {
+      area.focus();
+      area.select();
+      try {
+        await navigator.clipboard.writeText(area.value);
+        showToast('已複製到剪貼簿');
+      } catch (_) {
+        try { document.execCommand('copy'); showToast('已複製到剪貼簿'); } catch (_) { showToast('請長按上方文字手動複製'); }
+      }
+    };
   }
 }
 
@@ -392,7 +448,14 @@ function startFirestoreSubscription(roomId) {
   fsCloud.subscribeRoom(
     roomId,
     (assembled, notice) => {
-      workspace = assembled;
+      // Smart item-level merge so concurrent local edits to the same day aren't overwritten
+      const localTs = Number(workspace?.updatedAt || 0);
+      const remoteTs = Number(assembled?.updatedAt || 0);
+      if (fsCloud.hasPendingWrites && localTs > 0 && remoteTs > 0 && localTs >= remoteTs) {
+        workspace = mergeWorkspaces(workspace, assembled);
+      } else {
+        workspace = assembled;
+      }
       bindCurrentUserToNickname(getActiveTrip());
       collab.saveLocalOnly(workspace);
       clampSelectedDay();
@@ -2492,49 +2555,8 @@ function openAiAssistantModal() {
 }
 
 function openPrintableItinerary() {
-  const trip = getActiveTrip();
-  const profile = getActiveProfile();
-  const win = window.open('', '_blank');
-  if (!win) {
-    showToast('請允許彈出視窗以開啟列印預覽');
-    return;
-  }
-  const hotelsHtml = (trip.hotels || []).map((h) => `
-    <li><strong>${esc(h.name || '')}</strong>${h.jpName ? `（${esc(h.jpName)}）` : ''} ${h.dates ? `· ${esc(h.dates)}` : ''}<br/>
-    <span class="muted">${esc(h.address || '')}${h.phone ? ` ｜ ☎ ${esc(h.phone)}` : ''}</span></li>`).join('');
-  const daysHtml = (trip.days || []).map((d) => {
-    const cityNames = (d.cities || []).map((ck) => getCityInfo(ck).name).join('、');
-    const itemsHtml = (d.items || []).length === 0
-      ? '<p class="muted">（尚無安排行程）</p>'
-      : `<table><tbody>${(d.items || []).map((it) => `
-          <tr>
-            <td class="time">${esc(it.time || '')}</td>
-            <td class="cat">${esc(it.category || '')}</td>
-            <td><strong>${esc(it.title || '')}</strong>${it.transport ? ` <span class="muted">· ${esc(it.transport)}</span>` : ''}${it.note ? `<div class="muted">${esc(it.note)}</div>` : ''}</td>
-          </tr>`).join('')}</tbody></table>`;
-    return `<section class="day"><h3>Day ${d.dayNumber} · ${esc(d.date || '')} (${esc(d.weekday || '')}) — ${esc(cityNames)}</h3>${itemsHtml}</section>`;
-  }).join('');
-  const emerg = trip.emergencyInfo || {};
-  win.document.write(`<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="UTF-8"><title>${esc(trip.tripTitle)} — 行程表</title>
-  <style>
-    body{font-family:-apple-system,BlinkMacSystemFont,"Noto Sans TC",sans-serif;color:#1f1d1a;margin:24px;line-height:1.5;}
-    h1{font-size:22px;margin:0 0 4px;} .sub{color:#666;font-size:13px;margin-bottom:18px;}
-    h2{font-size:15px;border-bottom:2px solid #2e5d4b;padding-bottom:4px;margin:20px 0 8px;color:#2e5d4b;}
-    h3{font-size:14px;background:#f3f1eb;padding:6px 10px;border-radius:6px;margin:14px 0 6px;}
-    table{width:100%;border-collapse:collapse;font-size:13px;} td{padding:5px 6px;border-bottom:1px solid #e5e2db;vertical-align:top;}
-    td.time{width:52px;font-family:monospace;font-weight:700;white-space:nowrap;} td.cat{width:46px;color:#2e5d4b;font-weight:700;white-space:nowrap;}
-    .muted{color:#666;font-size:12px;} ul{margin:6px 0;padding-left:18px;font-size:13px;} li{margin-bottom:6px;}
-    .noprint{margin-bottom:16px;} @media print{.noprint{display:none;} body{margin:12px;}}
-    .day{page-break-inside:avoid;}
-  </style></head><body>
-  <div class="noprint"><button onclick="window.print()" style="padding:8px 16px;font-size:14px;font-weight:700;background:#2e5d4b;color:#fff;border:none;border-radius:8px;cursor:pointer;">列印 / 另存 PDF</button></div>
-  <h1>${profile.flag} ${esc(trip.tripTitle)}</h1>
-  <div class="sub">${esc(trip.startDate)} ～ ${esc(trip.endDate)}（共 ${trip.days.length} 天）｜成員：${esc((trip.members || []).join('、'))}</div>
-  ${hotelsHtml ? `<h2>住宿資訊</h2><ul>${hotelsHtml}</ul>` : ''}
-  ${(emerg.familyContact || emerg.insuranceNote) ? `<h2>緊急聯絡資訊</h2><p style="font-size:13px;">${emerg.familyContact ? `<strong>家人聯絡：</strong>${esc(emerg.familyContact)}<br/>` : ''}${emerg.insuranceNote ? `<strong>保險備註：</strong>${esc(emerg.insuranceNote)}` : ''}</p>` : ''}
-  <h2>每日行程表</h2>${daysHtml}
-  </body></html>`);
-  win.document.close();
+  const ok = openPrintableItineraryWindow(getActiveTrip(), getActiveProfile(), (ck) => getCityInfo(ck).name);
+  if (!ok) showToast('請允許彈出視窗以開啟列印預覽');
 }
 
 function openReleaseNotesModal() {
@@ -3294,7 +3316,7 @@ function openCollabModal() {
         await navigator.clipboard.writeText(url);
         showToast('已複製群組邀請連結！傳到 LINE 讓旅伴登入加入');
       } catch (_) {
-        window.prompt('請複製以下群組邀請連結：', url);
+        showCopySheet('複製群組邀請連結', url);
       }
     };
   });
@@ -3860,7 +3882,7 @@ async function copyPlainTextItinerary() {
   });
   const text = lines.join('\n');
   try { await navigator.clipboard.writeText(text); showToast('已複製文字行程，可貼到 LINE'); }
-  catch (_) { prompt('請複製行程文字：', text); }
+  catch (_) { showCopySheet('複製行程文字', text); }
 }
 
 function exportExpensesCsv() {
@@ -4849,7 +4871,7 @@ function bindDynamicEvents() {
       ];
       const text = lines.join('\n');
       try { await navigator.clipboard.writeText(text); showToast('已複製分帳結算，可貼到 LINE'); }
-      catch (_) { prompt('請複製分帳結算：', text); }
+      catch (_) { showCopySheet('複製分帳結算', text); }
     };
   });
   const expFilterMemberSel = document.getElementById('expFilterMemberSel');
@@ -5190,12 +5212,31 @@ if (headerSyncBtn) {
   const content = document.getElementById('modalContent');
   if (!overlay || !content) return;
 
+  let wasOpen = !overlay.classList.contains('hidden');
+  let lastFocusedEl = null;
+
   const syncModalBodyLock = () => {
     const isOpen = !overlay.classList.contains('hidden');
     document.body.classList.toggle('modal-open', isOpen);
     content.style.transition = '';
     content.style.transform = '';
-    if (isOpen) content.scrollTop = 0;
+    if (isOpen && !wasOpen) {
+      lastFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      content.scrollTop = 0;
+      setTimeout(() => {
+        if (!overlay.classList.contains('hidden')) {
+          const target = content.querySelector('#closeModalBtn, button, input, select, textarea, a[href]');
+          if (target instanceof HTMLElement) { try { target.focus({ preventScroll: true }); } catch (_) {} }
+        }
+      }, 30);
+    } else if (!isOpen && wasOpen && lastFocusedEl) {
+      const prev = lastFocusedEl;
+      lastFocusedEl = null;
+      if (document.body.contains(prev)) {
+        try { prev.focus({ preventScroll: true }); } catch (_) {}
+      }
+    }
+    wasOpen = isOpen;
   };
   new MutationObserver(syncModalBodyLock).observe(overlay, { attributes: true, attributeFilter: ['class'] });
 

@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="./tailwind.css" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body class="antialiased">
@@ -46,12 +46,12 @@
         </button>
 
         <div class="flex items-center gap-1.5 shrink-0">
-          <button id="headerSyncBtn" type="button" aria-label="立即同步雲端" title="點此立即雙向同步" class="hidden relative shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)] shadow-sm active:scale-95 transition">
-            <svg id="headerSyncIcon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2 5.3"/><path d="M20 4v7h-7"/></svg>
-            <span id="headerCloudDot" class="absolute top-1 right-1 w-2 h-2 rounded-full bg-[var(--t-primary)] ring-2 ring-[var(--t-card)]" aria-hidden="true"></span>
+          <button id="headerSyncBtn" type="button" aria-label="同步狀態：尚未啟用，點此設定" title="點此立即同步或開啟同步設定" class="relative shrink-0 w-11 h-11 inline-flex items-center justify-center rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)] shadow-sm active:scale-95 transition">
+            <svg id="headerSyncIcon" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2 5.3"/><path d="M20 4v7h-7"/></svg>
+            <span id="headerCloudDot" class="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-stone-400 ring-2 ring-[var(--t-card)]" aria-hidden="true"></span>
           </button>
-          <button id="openSearchBtn" type="button" aria-label="搜尋全行程與花費" title="搜尋全行程、購物與記帳" class="shrink-0 w-9 h-9 inline-flex items-center justify-center rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)] shadow-sm active:scale-95 transition">
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <button id="openSearchBtn" type="button" aria-label="搜尋全行程與花費" title="搜尋全行程、購物與記帳" class="shrink-0 w-11 h-11 inline-flex items-center justify-center rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-ink)] shadow-sm active:scale-95 transition">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           </button>
           <button id="openToolboxBtn" type="button" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[var(--t-tint)] border border-[var(--t-sep)] text-[var(--t-tint-text)] text-xs font-extrabold shadow-sm active:scale-95 transition">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>
