@@ -230,7 +230,7 @@ service cloud.firestore {
     // Collaborative trip rooms
     match /rooms/{roomId} {
       allow get: if isRoomMember(resource.data);
-      allow list: if isRoomMember(resource.data);
+      allow list: if isAuthenticated() && request.auth.uid in resource.data.memberUids;
 
       allow create: if isAuthenticated() &&
                        isValidRoom(request.resource.data) &&
