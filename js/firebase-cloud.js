@@ -932,4 +932,20 @@ export class FirebaseCloudEngine {
     const res = await fn({ dayLabel, cities, items });
     return res.data;
   }
+
+  async callTranslatePhoto(imageDataUrl, mode = 'menu') {
+    if (!this.user) throw new Error('請先登入帳號後再使用 AI 助手');
+    if (!this.functions) throw new Error('Firebase Functions 尚未初始化');
+    const fn = httpsCallable(this.functions, 'translatePhoto');
+    const res = await fn({ imageDataUrl, mode });
+    return res.data;
+  }
+
+  async callParseReceipt(imageDataUrl, defaultCurrency = 'JPY') {
+    if (!this.user) throw new Error('請先登入帳號後再使用 AI 助手');
+    if (!this.functions) throw new Error('Firebase Functions 尚未初始化');
+    const fn = httpsCallable(this.functions, 'parseReceipt');
+    const res = await fn({ imageDataUrl, defaultCurrency });
+    return res.data;
+  }
 }

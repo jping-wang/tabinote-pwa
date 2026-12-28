@@ -21,7 +21,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v51';
+const APP_VERSION = 'v52';
 
 const RELEASE_NOTES = [
   {
@@ -2223,15 +2223,44 @@ function openAiAssistantModal() {
         <button id="aiGoLoginBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">前往登入</button>
       </div>
     ` : `
+      <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[var(--t-tint)]/70 text-xs font-bold text-[var(--t-tint-text)]">
+        <span>僅限旅遊群組成員使用</span>
+        <span id="aiQuotaBadge" class="font-mono">每日上限 20 次</span>
+      </div>
+
       <section class="ios-card p-4 space-y-2.5">
-        <div class="text-sm font-extrabold text-[var(--t-ink)]">1. 貼上訂房信／機票確認信自動匯入</div>
+        <div class="text-sm font-extrabold text-[var(--t-ink)]">1. 拍照翻菜單／藥妝標籤</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <label class="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)] cursor-pointer">
+            <span>翻譯菜單</span>
+            <input id="aiMenuFileInput" type="file" accept="image/*" class="hidden" />
+          </label>
+          <label class="flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)] cursor-pointer">
+            <span>翻譯藥妝包裝</span>
+            <input id="aiMedicineFileInput" type="file" accept="image/*" class="hidden" />
+          </label>
+        </div>
+        <div id="aiTranslateResult" class="hidden text-xs leading-relaxed text-[var(--t-ink)] bg-[var(--t-bg)] p-3 rounded-xl whitespace-pre-wrap"></div>
+      </section>
+
+      <section class="ios-card p-4 space-y-2.5">
+        <div class="text-sm font-extrabold text-[var(--t-ink)]">2. 收據拍照自動記帳</div>
+        <label class="block w-full text-center py-2.5 rounded-xl kyoto-btn-primary text-xs font-extrabold cursor-pointer">
+          選擇／拍攝收據照片
+          <input id="aiReceiptFileInput" type="file" accept="image/*" class="hidden" />
+        </label>
+        <div id="aiReceiptResult" class="hidden space-y-2 pt-2 border-t border-[var(--t-sep)]"></div>
+      </section>
+
+      <section class="ios-card p-4 space-y-2.5">
+        <div class="text-sm font-extrabold text-[var(--t-ink)]">3. 貼上訂房信／機票確認信自動匯入</div>
         <textarea id="aiEmailInput" rows="4" placeholder="貼上訂房確認信、機票行程單或餐廳預約文字..." class="w-full px-3 py-2.5 ios-input text-xs leading-relaxed"></textarea>
-        <button id="aiParseBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">AI 解析並預覽</button>
+        <button id="aiParseBtn" type="button" class="w-full py-2.5 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-[var(--t-ink)] text-sm font-extrabold">AI 解析並預覽</button>
         <div id="aiParseResult" class="hidden space-y-2 pt-2 border-t border-[var(--t-sep)]"></div>
       </section>
 
       <section class="ios-card p-4 space-y-2.5">
-        <div class="text-sm font-extrabold text-[var(--t-ink)]">2. 檢查 Day ${day?.dayNumber || 1} 路線順路度</div>
+        <div class="text-sm font-extrabold text-[var(--t-ink)]">4. 檢查 Day ${day?.dayNumber || 1} 路線順路度</div>
         <p class="text-xs text-[var(--t-muted)]">目前日期：${esc(day?.date || '')}（${esc(dayCities.join('、') || '未指定城市')}）· 共 ${(day?.items || []).length} 個項目</p>
         <button id="aiCheckRouteBtn" type="button" class="w-full py-2.5 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] border border-[var(--t-primary)]/30 text-sm font-extrabold">檢查今天順路度</button>
         <div id="aiRouteResult" class="hidden text-xs leading-relaxed text-[var(--t-ink)] bg-[var(--t-bg)] p-3 rounded-xl whitespace-pre-wrap"></div>
@@ -2246,6 +2275,100 @@ function openAiAssistantModal() {
   const goLogin = document.getElementById('aiGoLoginBtn');
   if (goLogin) goLogin.onclick = openCollabModal;
 
+  const updateQuotaBadge = (remaining) => {
+    const badge = document.getElementById('aiQuotaBadge');
+    if (badge && typeof remaining === 'number') {
+      badge.textContent = `今日剩餘 ${remaining} 次`;
+    }
+  };
+
+  const handleTranslateFile = async (file, mode) => {
+    if (!file) return;
+    const out = document.getElementById('aiTranslateResult');
+    if (out) {
+      out.classList.remove('hidden');
+      out.textContent = mode === 'medicine' ? 'AI 正在辨識藥妝包裝...' : 'AI 正在翻譯菜單...';
+    }
+    try {
+      const dataUrl = await compressImageFile(file, 1280, 0.8);
+      const res = await fsCloud.callTranslatePhoto(dataUrl, mode);
+      updateQuotaBadge(res.remainingQuota);
+      if (out) out.textContent = res.result || '無法辨識圖片文字';
+    } catch (err) {
+      console.warn('translatePhoto failed:', err);
+      const msg = err?.message || '翻譯失敗，請稍後再試';
+      if (out) out.textContent = msg;
+      showToast(msg);
+    }
+  };
+
+  const menuInput = document.getElementById('aiMenuFileInput');
+  if (menuInput) menuInput.onchange = (e) => handleTranslateFile(e.target.files?.[0], 'menu');
+  const medInput = document.getElementById('aiMedicineFileInput');
+  if (medInput) medInput.onchange = (e) => handleTranslateFile(e.target.files?.[0], 'medicine');
+
+  const receiptInput = document.getElementById('aiReceiptFileInput');
+  if (receiptInput) {
+    receiptInput.onchange = async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const out = document.getElementById('aiReceiptResult');
+      if (out) {
+        out.classList.remove('hidden');
+        out.innerHTML = `<div class="text-xs text-[var(--t-muted)]">AI 正在辨識收據金額與品項...</div>`;
+      }
+      try {
+        const cur = getCurrency();
+        const dataUrl = await compressImageFile(file, 1280, 0.82);
+        const data = await fsCloud.callParseReceipt(dataUrl, cur.code);
+        updateQuotaBadge(data.remainingQuota);
+        const amt = Number(data.amount) || 0;
+        const currency = String(data.currency || cur.code).toUpperCase();
+        const cat = String(data.category || '其他');
+        if (out) {
+          out.innerHTML = `
+            <div class="text-xs bg-[var(--t-bg)] p-3 rounded-xl space-y-1">
+              <div><strong>店名／摘要：</strong>${esc(data.title || '消費')}</div>
+              <div><strong>金額：</strong><span class="font-mono font-extrabold">${esc(currency)} ${fmt(amt)}</span>${data.taxFree ? '（免稅）' : ''}</div>
+              <div><strong>分類：</strong>${esc(cat)}</div>
+              ${data.date ? `<div><strong>日期：</strong>${esc(data.date)}</div>` : ''}
+              ${data.note ? `<div><strong>備註：</strong>${esc(data.note)}</div>` : ''}
+            </div>
+            <button id="aiApplyReceiptBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-xs font-extrabold">一鍵加入記帳</button>
+          `;
+          document.getElementById('aiApplyReceiptBtn').onclick = () => {
+            const isTwd = currency === 'TWD';
+            const rate = Number(trip.exchangeRate) || 1;
+            const amountJpy = isTwd ? Math.round(amt / rate) : amt;
+            const expDate = data.date ? `${Number(data.date.slice(5, 7))}/${Number(data.date.slice(8, 10))}` : (day?.date || '');
+            const me = fsCloud.isSignedIn() ? fsCloud.getDisplayName() : (trip.currentUser || trip.members[0] || '我');
+            trip.expenses.push({
+              id: `ex-ai-${Date.now()}`,
+              date: expDate,
+              title: data.title || '收據消費',
+              category: cat,
+              amountJpy,
+              inputCurrency: isTwd ? 'TWD' : currency,
+              inputAmount: amt,
+              payment: '現金',
+              paidBy: me,
+              splitBetween: [me],
+              updatedAt: Date.now()
+            });
+            modal.classList.add('hidden');
+            persist();
+            showToast(`已新增記帳「${data.title || '收據消費'}」`);
+          };
+        }
+      } catch (err) {
+        console.warn('parseReceipt failed:', err);
+        const msg = err?.message || '收據辨識失敗，請稍後再試';
+        if (out) out.innerHTML = `<div class="text-xs font-bold text-[var(--t-danger)]">${esc(msg)}</div>`;
+        showToast(msg);
+      }
+    };
+  }
+
   const parseBtn = document.getElementById('aiParseBtn');
   if (parseBtn) {
     parseBtn.onclick = async () => {
@@ -2256,6 +2379,7 @@ function openAiAssistantModal() {
       parseBtn.textContent = 'AI 解析中...';
       try {
         const data = await fsCloud.callParseBookingEmail(text);
+        updateQuotaBadge(data.remainingQuota);
         if (out) {
           out.classList.remove('hidden');
           const typeLabel = data.type === 'flight' ? '航班' : data.type === 'hotel' ? '住宿' : '景點／預約';
@@ -2329,7 +2453,7 @@ function openAiAssistantModal() {
         }
       } catch (err) {
         console.warn('parseBookingEmail failed:', err);
-        showToast(err?.message || 'AI 解析失敗，請確認 Functions 與 API Key 已部署');
+        showToast(err?.message || 'AI 解析失敗，請稍後再試');
       } finally {
         parseBtn.disabled = false;
         parseBtn.textContent = 'AI 解析並預覽';
@@ -2351,13 +2475,14 @@ function openAiAssistantModal() {
           cities: dayCities,
           items: items.map((it) => ({ time: it.time, title: it.title, category: it.category, transport: it.transport }))
         });
+        updateQuotaBadge(res.remainingQuota);
         if (out) {
           out.classList.remove('hidden');
           out.textContent = res.advice || '暫無建議';
         }
       } catch (err) {
         console.warn('checkRouteOrder failed:', err);
-        showToast(err?.message || 'AI 檢查失敗，請確認 Functions 與 API Key 已部署');
+        showToast(err?.message || 'AI 檢查失敗，請稍後再試');
       } finally {
         routeBtn.disabled = false;
         routeBtn.textContent = '檢查今天順路度';
