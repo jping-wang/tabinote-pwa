@@ -1,4 +1,4 @@
-name: Deploy Firebase Hosting & Rules
+name: Deploy Firebase Hosting, Rules & Functions
 
 on:
   push:
@@ -18,12 +18,18 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Deploy Hosting and Firestore Rules
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+      - name: Install Functions dependencies
+        run: npm --prefix functions install --no-audit --no-fund
+
+      - name: Deploy Hosting, Firestore Rules & Functions
         env:
-          GOOGLE_APPLICATION_CREDENTIALS: /tmp/firebase-sa.json
           FIREBASE_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GOOGLE_APPLICATION_CREDENTIALS: /tmp/firebase-sa.json
         run: |
+          if [ -z "$FIREBASE_SA" ]; then
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT secret is not set; skipping deploy."
+            exit 0
+          fi
+          trap 'rm -f /tmp/firebase-sa.json' EXIT
           printf '%s' "$FIREBASE_SA" > /tmp/firebase-sa.json
-          npx -y firebase-tools@latest deploy --only hosting,firestore:rules --non-interactive --project tabinote-78b64
-          rm -f /tmp/firebase-sa.json
+          npx -y firebase-tools@latest deploy --only hosting,firestore:rules,functions --force --non-interactive --project tabinote-78b64
