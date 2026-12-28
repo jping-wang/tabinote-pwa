@@ -22,7 +22,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v54';
+const APP_VERSION = 'v55';
 
 const RELEASE_NOTES = [
   {
@@ -3074,8 +3074,12 @@ function openCollabModal() {
     </div>
 
     <div class="ios-card p-4 space-y-2.5">
-      <div class="text-sm font-extrabold text-[var(--t-ink)]">3. 本機備份檔（JSON）</div>
-      <p class="text-xs text-[var(--t-muted)]">可隨時匯出完整備份（含照片與記帳），或匯入舊版 GitHub Pages 備份檔遷移至 Firebase。</p>
+      <div class="text-sm font-extrabold text-[var(--t-ink)]">3. 匯入舊資料與本機備份（JSON）</div>
+      <p class="text-xs text-[var(--t-muted)]">輸入舊版 GitHub Pages 的 RTDB 房號即可一鍵合併匯入，或匯出／匯入完整 JSON 備份檔。</p>
+      <div class="flex gap-1.5">
+        <input id="rtdbImportRoomInput" type="text" placeholder="舊版 RTDB 房號（例：Hokkaido-Jerry-2627）" class="flex-1 min-w-0 px-3 py-2 ios-input text-xs font-mono" />
+        <button id="rtdbImportBtn" type="button" class="px-3 py-2 rounded-xl kyoto-btn-primary text-xs font-extrabold shrink-0">一鍵匯入</button>
+      </div>
       <div class="grid grid-cols-2 gap-2">
         <button id="exportJsonBtn" class="py-2.5 rounded-xl bg-[var(--t-bg)] text-[var(--t-ink)] text-sm font-bold">匯出備份檔</button>
         <label class="flex items-center justify-center py-2.5 rounded-xl bg-[var(--t-bg)] border border-dashed border-[var(--t-sep)] text-xs font-bold text-[var(--t-muted)] cursor-pointer">
@@ -3476,6 +3480,49 @@ function openCollabModal() {
     };
     reader.readAsText(file);
   };
+  const rtdbImportBtn = document.getElementById('rtdbImportBtn');
+  const rtdbImportInput = document.getElementById('rtdbImportRoomInput');
+  if (rtdbImportBtn && rtdbImportInput) {
+    rtdbImportBtn.onclick = async () => {
+      const roomId = rtdbImportInput.value.trim();
+      if (!roomId) { showToast('請輸入舊版 RTDB 房號'); rtdbImportInput.focus(); return; }
+      rtdbImportBtn.disabled = true;
+      rtdbImportBtn.textContent = '匯入中...';
+      try {
+        const res = await fetch(`https://tabinote-78b64-default-rtdb.asia-southeast1.firebasedatabase.app/tabinote_rooms/${encodeURIComponent(roomId)}.json`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('讀取失敗，請確認房號與 RTDB 權限');
+        const raw = await res.json();
+        if (!raw) throw new Error('找不到這個房號的資料');
+        let payload = null;
+        if (typeof raw.payloadJson === 'string') payload = JSON.parse(raw.payloadJson);
+        else if (raw.payload && typeof raw.payload === 'object') payload = raw.payload;
+        else if (raw.version === 2 && Array.isArray(raw.trips)) payload = raw;
+        if (!payload || !Array.isArray(payload.trips) || payload.trips.length === 0) {
+          throw new Error('該房號內沒有可用的旅程資料');
+        }
+        collab.createAutoSnapshot(`匯入舊房號 ${roomId} 前備份`, workspace);
+        const merged = mergeWorkspaces(workspace, payload);
+        // Switch active view directly to the first imported trip
+        const firstImportedId = payload.activeTripId || payload.trips[0]?.id;
+        if (firstImportedId && merged.trips.some((t) => t.id === firstImportedId)) {
+          merged.activeTripId = firstImportedId;
+        }
+        workspace = merged;
+        bindCurrentUserToNickname(getActiveTrip());
+        ui.selectedDayIdx = 0;
+        modal.classList.add('hidden');
+        persist();
+        ensureWeatherForSelectedDay();
+        const importedTitle = payload.trips[0]?.tripTitle || roomId;
+        showToast(`已成功匯入「${importedTitle}」並開始同步！`);
+      } catch (err) {
+        console.warn('RTDB import failed:', err);
+        showToast(err?.message || '匯入失敗，請稍後再試');
+        rtdbImportBtn.disabled = false;
+        rtdbImportBtn.textContent = '一鍵匯入';
+      }
+    };
+  }
   const manualSnapshotBtn = document.getElementById('manualSnapshotBtn');
   if (manualSnapshotBtn) {
     manualSnapshotBtn.onclick = () => {
