@@ -1,0 +1,31 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isRoomMember(roomId) {
+      return isAuthenticated() &&
+             firestore.exists(/databases/(default)/documents/rooms/$(roomId)) &&
+             request.auth.uid in firestore.get(/databases/(default)/documents/rooms/$(roomId)).data.memberUids;
+    }
+
+    // Room-scoped photos & ticket images (max 10 MB, image MIME types only)
+    match /rooms/{roomId}/{folder}/{fileName} {
+      allow read: if isRoomMember(roomId);
+      allow write: if isRoomMember(roomId) &&
+                      (folder == 'photos' || folder == 'tickets') &&
+                      request.resource != null &&
+                      request.resource.size < 10 * 1024 * 1024 &&
+                      request.resource.contentType.matches('image/.*');
+      allow delete: if isRoomMember(roomId);
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

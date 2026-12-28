@@ -31,6 +31,16 @@ import {
   arrayUnion,
   arrayRemove
 } from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js';
+import {
+  getStorage,
+  ref as storageRef,
+  uploadString,
+  getDownloadURL
+} from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-storage.js';
+import {
+  getFunctions,
+  httpsCallable
+} from 'https://www.gstatic.com/firebasejs/11.6.0/firebase-functions.js';
 import { firebaseConfig } from './firebase-config.js';
 import { normalizeWorkspaceState } from './data.js';
 
@@ -121,6 +131,16 @@ export class FirebaseCloudEngine {
       });
     } catch (_) {
       this.db = getFirestore(this.app);
+    }
+    try {
+      this.storage = getStorage(this.app);
+    } catch (_) {
+      this.storage = null;
+    }
+    try {
+      this.functions = getFunctions(this.app, 'asia-east1');
+    } catch (_) {
+      this.functions = null;
     }
 
     this.user = null;
@@ -882,5 +902,34 @@ export class FirebaseCloudEngine {
     this._onRemoteWorkspace = null;
     this._onHistoryChange = null;
     this._onStatusChange = null;
+  }
+
+  // --- Firebase Storage: upload compressed data URL to room-scoped path ---
+  async uploadRoomImage(dataUrl, folder = 'photos') {
+    if (!this.storage || !this.isActive() || !dataUrl || !String(dataUrl).startsWith('data:image/')) {
+      return dataUrl;
+    }
+    const safeFolder = folder === 'tickets' ? 'tickets' : 'photos';
+    const fileId = `${Date.now()}-${randomCode(6)}.jpg`;
+    const fileRef = storageRef(this.storage, `rooms/${this.activeRoomId}/${safeFolder}/${fileId}`);
+    await uploadString(fileRef, dataUrl, 'data_url');
+    return await getDownloadURL(fileRef);
+  }
+
+  // --- Cloud Functions v2 (Gemini API via Secret Manager) ---
+  async callParseBookingEmail(text) {
+    if (!this.user) throw new Error('請先登入帳號後再使用 AI 助手');
+    if (!this.functions) throw new Error('Firebase Functions 尚未初始化');
+    const fn = httpsCallable(this.functions, 'parseBookingEmail');
+    const res = await fn({ text: String(text || '').trim() });
+    return res.data;
+  }
+
+  async callCheckRouteOrder({ dayLabel, cities, items }) {
+    if (!this.user) throw new Error('請先登入帳號後再使用 AI 助手');
+    if (!this.functions) throw new Error('Firebase Functions 尚未初始化');
+    const fn = httpsCallable(this.functions, 'checkRouteOrder');
+    const res = await fn({ dayLabel, cities, items });
+    return res.data;
   }
 }

@@ -21,7 +21,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v50';
+const APP_VERSION = 'v51';
 
 const RELEASE_NOTES = [
   {
@@ -762,6 +762,18 @@ function compressImageFile(file, maxDim = 800, quality = 0.72) {
     };
     reader.readAsDataURL(file);
   });
+}
+
+async function compressAndUploadImage(file, folder = 'photos', maxDim = 800, quality = 0.72) {
+  const dataUrl = await compressImageFile(file, maxDim, quality);
+  if (fsCloud.isActive() && navigator.onLine !== false) {
+    try {
+      return await fsCloud.uploadRoomImage(dataUrl, folder);
+    } catch (err) {
+      console.warn('Storage upload fallback to data URL:', err);
+    }
+  }
+  return dataUrl;
 }
 
 function openPhotoLightbox(photoDataUrl, caption) {
@@ -2147,6 +2159,17 @@ function openToolboxModal() {
         </div>
         <span class="text-xs font-extrabold text-[var(--t-primary)]">預覽 ›</span>
       </button>
+
+      <button type="button" id="tbAiAssistant" class="col-span-2 ios-card px-4 py-3 flex items-center justify-between text-left active:scale-[0.99] transition border border-[var(--t-primary)]/30">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-2xl bg-[var(--t-accent-bg)] text-[var(--t-accent-text)] flex items-center justify-center shrink-0">${icon('sparkles', 18)}</div>
+          <div>
+            <div class="text-sm font-extrabold text-[var(--t-ink)]">AI 旅遊助手（Gemini）</div>
+            <div class="text-xs text-[var(--t-muted)]">貼上訂房／機票信自動匯入・檢查當日路線順路度</div>
+          </div>
+        </div>
+        <span class="text-xs font-extrabold text-[var(--t-primary)]">開啟 ›</span>
+      </button>
     </div>
 
     <!-- Country Travel Tips neatly inside Toolbox -->
@@ -2175,7 +2198,172 @@ function openToolboxModal() {
   document.getElementById('tbCollab').onclick = openCollabModal;
   document.getElementById('tbCopyLine').onclick = () => { modal.classList.add('hidden'); copyPlainTextItinerary(); };
   document.getElementById('tbPrintPdf').onclick = () => { modal.classList.add('hidden'); openPrintableItinerary(); };
+  document.getElementById('tbAiAssistant').onclick = openAiAssistantModal;
   document.getElementById('tbReleaseNotes').onclick = openReleaseNotesModal;
+}
+
+function openAiAssistantModal() {
+  const modal = document.getElementById('modalOverlay');
+  const box = document.getElementById('modalContent');
+  const trip = getActiveTrip();
+  const day = trip.days[ui.selectedDayIdx] || trip.days[0];
+  const dayCities = (day?.cities || []).map((ck) => getCityInfo(ck).name);
+
+  box.innerHTML = `
+    <div class="ios-sheet-handle"></div>
+    <div class="flex items-center justify-between">
+      <h2 class="text-lg font-extrabold text-[var(--t-ink)] inline-flex items-center gap-1.5">${icon('sparkles', 18)}<span>AI 旅遊助手</span></h2>
+      <button id="closeModalBtn" type="button" class="text-sm font-bold px-3.5 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-primary)]">關閉</button>
+    </div>
+
+    ${!fsCloud.isSignedIn() ? `
+      <div class="ios-card p-4 space-y-3 text-center">
+        <p class="text-sm font-bold text-[var(--t-ink)]">請先登入帳號後使用 AI 旅遊助手</p>
+        <p class="text-xs text-[var(--t-muted)]">為了保護 Gemini API 金鑰，AI 請求會透過 Firebase Cloud Functions 驗證登入狀態。</p>
+        <button id="aiGoLoginBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-sm font-extrabold">前往登入</button>
+      </div>
+    ` : `
+      <section class="ios-card p-4 space-y-2.5">
+        <div class="text-sm font-extrabold text-[var(--t-ink)]">1. 貼上訂房信／機票確認信自動匯入</div>
+        <textarea id="aiEmailInput" rows="4" placeholder="貼上訂房確認信、機票行程單或餐廳預約文字..." class="w-full px-3 py-2.5 ios-input text-xs leading-relaxed"></textarea>
+        <button id="aiParseBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-primary text-sm font-extrabold">AI 解析並預覽</button>
+        <div id="aiParseResult" class="hidden space-y-2 pt-2 border-t border-[var(--t-sep)]"></div>
+      </section>
+
+      <section class="ios-card p-4 space-y-2.5">
+        <div class="text-sm font-extrabold text-[var(--t-ink)]">2. 檢查 Day ${day?.dayNumber || 1} 路線順路度</div>
+        <p class="text-xs text-[var(--t-muted)]">目前日期：${esc(day?.date || '')}（${esc(dayCities.join('、') || '未指定城市')}）· 共 ${(day?.items || []).length} 個項目</p>
+        <button id="aiCheckRouteBtn" type="button" class="w-full py-2.5 rounded-xl bg-[var(--t-tint)] text-[var(--t-tint-text)] border border-[var(--t-primary)]/30 text-sm font-extrabold">檢查今天順路度</button>
+        <div id="aiRouteResult" class="hidden text-xs leading-relaxed text-[var(--t-ink)] bg-[var(--t-bg)] p-3 rounded-xl whitespace-pre-wrap"></div>
+      </section>
+    `}
+  `;
+
+  modal.classList.remove('hidden');
+  document.getElementById('closeModalBtn').onclick = () => modal.classList.add('hidden');
+  modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+
+  const goLogin = document.getElementById('aiGoLoginBtn');
+  if (goLogin) goLogin.onclick = openCollabModal;
+
+  const parseBtn = document.getElementById('aiParseBtn');
+  if (parseBtn) {
+    parseBtn.onclick = async () => {
+      const text = (document.getElementById('aiEmailInput')?.value || '').trim();
+      const out = document.getElementById('aiParseResult');
+      if (!text) { showToast('請先貼上確認信文字'); return; }
+      parseBtn.disabled = true;
+      parseBtn.textContent = 'AI 解析中...';
+      try {
+        const data = await fsCloud.callParseBookingEmail(text);
+        if (out) {
+          out.classList.remove('hidden');
+          const typeLabel = data.type === 'flight' ? '航班' : data.type === 'hotel' ? '住宿' : '景點／預約';
+          out.innerHTML = `
+            <div class="text-xs bg-[var(--t-bg)] p-3 rounded-xl space-y-1">
+              <div><strong>類型：</strong>${esc(typeLabel)}</div>
+              <div><strong>標題：</strong>${esc(data.title || '')}</div>
+              ${data.date ? `<div><strong>日期：</strong>${esc(data.date)}${data.endDate ? ` ～ ${esc(data.endDate)}` : ''}</div>` : ''}
+              ${data.time ? `<div><strong>時間：</strong>${esc(data.time)}${data.arrTime ? ` → ${esc(data.arrTime)}` : ''}</div>` : ''}
+              ${data.address ? `<div><strong>地址：</strong>${esc(data.address)}</div>` : ''}
+              ${data.phone ? `<div><strong>電話：</strong>${esc(data.phone)}</div>` : ''}
+              ${data.bookingRef ? `<div><strong>訂位代號：</strong>${esc(data.bookingRef)}</div>` : ''}
+              ${data.note ? `<div><strong>備註：</strong>${esc(data.note)}</div>` : ''}
+            </div>
+            <button id="aiApplyParsedBtn" type="button" class="w-full py-2.5 rounded-xl kyoto-btn-deep text-xs font-extrabold">一鍵加入${esc(typeLabel)}</button>
+          `;
+          document.getElementById('aiApplyParsedBtn').onclick = () => {
+            if (data.type === 'hotel') {
+              if (!Array.isArray(trip.hotels)) trip.hotels = [];
+              trip.hotels.push({
+                id: `ht-${Date.now()}`,
+                name: data.title || '新住宿',
+                jpName: data.localName || '',
+                address: data.address || '',
+                phone: data.phone || '',
+                dates: data.date && data.endDate ? `${data.date.slice(5)}–${data.endDate.slice(5)}` : (data.date || '')
+              });
+              modal.classList.add('hidden');
+              persist();
+              showToast(`已新增住宿「${data.title}」`);
+              return;
+            }
+            let targetIdx = ui.selectedDayIdx;
+            if (data.date) {
+              const found = trip.days.findIndex((d) => d.isoDate === data.date);
+              if (found >= 0) targetIdx = found;
+            }
+            const targetDay = trip.days[targetIdx] || day;
+            const newItem = {
+              id: `it-ai-${Date.now()}`,
+              time: data.time || '10:00',
+              title: data.title || '新項目',
+              category: data.type === 'flight' ? '航班' : '景點',
+              transport: '',
+              note: [data.bookingRef ? `訂位代號：${data.bookingRef}` : '', data.note || ''].filter(Boolean).join('｜'),
+              mapsUrl: data.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(data.address)}` : '',
+              photos: [],
+              addedBy: fsCloud.getDisplayName(),
+              updatedAt: Date.now()
+            };
+            if (data.type === 'flight') {
+              newItem.flight = {
+                flightNo: data.flightNo || '',
+                airline: data.airline || '',
+                depAirport: data.depAirport || '',
+                depTerminal: '',
+                depTime: data.time || '',
+                arrAirport: data.arrAirport || '',
+                arrTerminal: '',
+                arrTime: data.arrTime || '',
+                bookingRef: data.bookingRef || ''
+              };
+            }
+            targetDay.items.push(newItem);
+            targetDay.items.sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+            ui.selectedDayIdx = targetIdx;
+            modal.classList.add('hidden');
+            persist();
+            showToast(`已匯入「${newItem.title}」至 Day ${targetDay.dayNumber}`);
+          };
+        }
+      } catch (err) {
+        console.warn('parseBookingEmail failed:', err);
+        showToast(err?.message || 'AI 解析失敗，請確認 Functions 與 API Key 已部署');
+      } finally {
+        parseBtn.disabled = false;
+        parseBtn.textContent = 'AI 解析並預覽';
+      }
+    };
+  }
+
+  const routeBtn = document.getElementById('aiCheckRouteBtn');
+  if (routeBtn) {
+    routeBtn.onclick = async () => {
+      const items = day?.items || [];
+      if (items.length < 2) { showToast('當天至少需要 2 個景點才能檢查順路度'); return; }
+      const out = document.getElementById('aiRouteResult');
+      routeBtn.disabled = true;
+      routeBtn.textContent = 'AI 分析路線中...';
+      try {
+        const res = await fsCloud.callCheckRouteOrder({
+          dayLabel: `Day ${day.dayNumber} · ${day.date}`,
+          cities: dayCities,
+          items: items.map((it) => ({ time: it.time, title: it.title, category: it.category, transport: it.transport }))
+        });
+        if (out) {
+          out.classList.remove('hidden');
+          out.textContent = res.advice || '暫無建議';
+        }
+      } catch (err) {
+        console.warn('checkRouteOrder failed:', err);
+        showToast(err?.message || 'AI 檢查失敗，請確認 Functions 與 API Key 已部署');
+      } finally {
+        routeBtn.disabled = false;
+        routeBtn.textContent = '檢查今天順路度';
+      }
+    };
+  }
 }
 
 function openPrintableItinerary() {
@@ -2402,7 +2590,7 @@ function openManageSpotModal(type, id, idx) {
     if (!Array.isArray(item.photos)) item.photos = [];
     showToast('正在壓縮照片...');
     for (const f of files.slice(0, 6)) {
-      try { item.photos.push(await compressImageFile(f)); } catch (_) {}
+      try { item.photos.push(await compressAndUploadImage(f, 'photos')); } catch (_) {}
     }
     persist();
     openManageSpotModal(type, id, idx);
@@ -3282,7 +3470,7 @@ function openTicketsModal() {
     input.onchange = async (e) => {
       const f = e.target.files?.[0]; if (!f) return;
       const tk = trip.tickets.find((t) => t.id === input.dataset.id); if (!tk) return;
-      try { tk.image = await compressImageFile(f, 1200, 0.82); tk.updatedAt = Date.now(); persist(); openTicketsModal(); showToast('已更新票券截圖'); } catch (_) {}
+      try { tk.image = await compressAndUploadImage(f, 'tickets', 1200, 0.82); tk.updatedAt = Date.now(); persist(); openTicketsModal(); showToast('已更新票券截圖'); } catch (_) {}
     };
   });
   box.querySelectorAll('[data-action="delete-ticket"]').forEach((btn) => {
@@ -3296,7 +3484,7 @@ function openTicketsModal() {
     };
   });
   const newTicketImgInput = document.getElementById('newTicketImgInput');
-  if (newTicketImgInput) newTicketImgInput.onchange = async (e) => { const f = e.target.files?.[0]; if (!f) return; try { pendingTicketImage = await compressImageFile(f, 1200, 0.82); openTicketsModal(); } catch (_) {} };
+  if (newTicketImgInput) newTicketImgInput.onchange = async (e) => { const f = e.target.files?.[0]; if (!f) return; try { pendingTicketImage = await compressAndUploadImage(f, 'tickets', 1200, 0.82); openTicketsModal(); } catch (_) {} };
   document.getElementById('addTicketForm').onsubmit = (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -4378,7 +4566,7 @@ function bindDynamicEvents() {
   const newSpotPhotoInput = document.getElementById('newSpotPhotoInput');
   if (newSpotPhotoInput) {
     newSpotPhotoInput.onchange = async (e) => {
-      for (const f of Array.from(e.target.files || []).slice(0, 6)) { try { ui.pendingSpotPhotos.push(await compressImageFile(f)); } catch (_) {} }
+      for (const f of Array.from(e.target.files || []).slice(0, 6)) { try { ui.pendingSpotPhotos.push(await compressAndUploadImage(f, 'photos')); } catch (_) {} }
       render();
     };
   }
