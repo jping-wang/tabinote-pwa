@@ -115,6 +115,45 @@ export function createNewTrip({
   };
 }
 
+export function createBlankTrip({
+  title = '我的新旅程',
+  countryCode = 'JP',
+  startDate = '',
+  endDate = '',
+  currentUser = '我'
+} = {}) {
+  const profile = getCountryProfile(countryCode);
+  const today = new Date();
+  const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const sDate = startDate || fmt(today);
+  const eDate = endDate || fmt(new Date(today.getTime() + 2 * 24 * 60 * 60 * 1000));
+  const firstCityKey = Object.keys(profile.cities)[0] || 'tokyo';
+  const me = String(currentUser || '').trim() || '我';
+
+  return {
+    id: `trip-${Date.now()}`,
+    countryCode: profile.code,
+    currencyCode: profile.currencyCode,
+    currencySymbol: profile.currencySymbol,
+    currencyName: profile.currencyName,
+    tripTitle: title,
+    startDate: sDate,
+    endDate: eDate,
+    exchangeRate: profile.defaultRateTwd,
+    rateUpdatedAt: null,
+    budgetJpy: 0,
+    members: [me],
+    currentUser: me,
+    days: generateDaysForRange(sDate, eDate, [], [firstCityKey]),
+    shoppingList: [],
+    expenses: [],
+    tickets: [],
+    hotels: [],
+    emergencyInfo: { familyContact: '', insuranceNote: '' },
+    packingList: []
+  };
+}
+
 export function createDefaultJapanWinterTrip() {
   const days = generateDaysForRange('2026-12-15', '2026-12-30', [], ['tokyo']);
   const cityPlan = [

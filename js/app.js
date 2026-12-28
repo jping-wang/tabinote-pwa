@@ -7,6 +7,7 @@ import {
   formatShortRange,
   generateDaysForRange,
   createNewTrip,
+  createBlankTrip,
   createInitialWorkspaceState
 } from './data.js';
 import { fetchCityWeather, geocodeCity, fetchLiveRateToTwd, fetchNearbyPlaces, fetchGoogleNearbyPlaces } from './api.js';
@@ -20,7 +21,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v45';
+const APP_VERSION = 'v46';
 
 const RELEASE_NOTES = [
   {
@@ -357,6 +358,29 @@ function bindCurrentUserToNickname(trip) {
   trip.currentUser = nick;
 }
 
+function updateSyncStatusDot() {
+  const dot = document.getElementById('headerCloudDot');
+  const btn = document.getElementById('headerSyncBtn');
+  if (!dot) return;
+  dot.classList.remove('bg-[var(--t-primary)]', 'bg-emerald-500', 'bg-amber-500', 'bg-red-500');
+  if (fsCloud.isActive()) {
+    const status = fsCloud.getSyncStatus();
+    if (status === 'synced') {
+      dot.classList.add('bg-emerald-500');
+      if (btn) btn.title = 'Firestore 已連線同步（點此立即同步）';
+    } else if (status === 'error') {
+      dot.classList.add('bg-red-500');
+      if (btn) btn.title = `同步異常：${fsCloud.lastError || '請檢查網路或權限'}`;
+    } else {
+      dot.classList.add('bg-amber-500');
+      if (btn) btn.title = status === 'offline' ? '離線模式（連線後自動同步）' : '同步中 / 待上傳變更';
+    }
+  } else {
+    dot.classList.add('bg-[var(--t-primary)]');
+    if (btn) btn.title = '點此立即雙向同步';
+  }
+}
+
 function startFirestoreSubscription(roomId) {
   if (!roomId || !fsCloud.isSignedIn()) return;
   fsCloud.subscribeRoom(
@@ -373,7 +397,8 @@ function startFirestoreSubscription(roomId) {
     (historyList) => {
       const box = document.getElementById('fsHistoryList');
       if (box) box.innerHTML = renderFsHistoryItems(historyList);
-    }
+    },
+    () => updateSyncStatusDot()
   );
 }
 
@@ -986,9 +1011,7 @@ function renderTrips() {
                   ${t.startDate} ～ ${t.endDate} · ${t.days.length} 天 · ${esc(t.currencyCode || tp.currencyCode)}
                 </div>
               </button>
-              ${workspace.trips.length > 1 ? `
-                <button type="button" aria-label="刪除旅程" data-action="delete-trip" data-id="${t.id}" class="shrink-0 p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]" title="刪除旅程">${icon('trash', 16)}</button>
-              ` : ''}
+              <button type="button" aria-label="刪除旅程" data-action="delete-trip" data-id="${t.id}" class="shrink-0 p-2 rounded-xl bg-[var(--t-danger-bg)] text-[var(--t-danger)]" title="${workspace.trips.length > 1 ? '刪除旅程' : '移除並改為空白新旅程'}">${icon('trash', 16)}</button>
             </div>`;
         }).join('')}
       </div>
@@ -2469,12 +2492,36 @@ function openCollabModal() {
           <button id="fsJoinInviteBtn" type="button" class="px-3 py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)] shrink-0">加入</button>
         </div>
 
-        ${fsCloud.isActive() ? `
-          <div class="pt-2 border-t border-[var(--t-sep)] space-y-1.5">
-            <div class="text-xs font-extrabold text-[var(--t-ink)]">編輯紀錄（最近 30 筆 · 無法竄改）</div>
-            <div id="fsHistoryList" class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">${renderFsHistoryItems(fsCloud.history)}</div>
-          </div>
-        ` : ''}
+        ${fsCloud.isActive() ? (() => {
+          const activeRoom = fsCloud.getActiveRoom();
+          const uids = Array.isArray(activeRoom?.memberUids) ? activeRoom.memberUids : [];
+          const namesMap = activeRoom?.memberNames || {};
+          const amOwner = activeRoom?.ownerUid === fsCloud.user?.uid;
+          return `
+            <div class="pt-2 border-t border-[var(--t-sep)] space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-extrabold text-[var(--t-ink)]">群組成員（${uids.length} 位）</span>
+                ${amOwner ? `<button id="fsRegenInviteBtn" type="button" class="text-xs font-extrabold text-[var(--t-primary)] px-2.5 py-1 rounded-full bg-[var(--t-bg)] border border-[var(--t-sep)]">重設邀請碼</button>` : ''}
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${uids.map((uid) => {
+                  const display = namesMap[uid] || (uid === fsCloud.user?.uid ? fsCloud.getDisplayName() : '成員');
+                  const isRoomOwner = uid === activeRoom?.ownerUid;
+                  const canKick = amOwner && !isRoomOwner && uid !== fsCloud.user?.uid;
+                  return `
+                    <div class="inline-flex items-center rounded-full bg-[var(--t-bg)] border border-[var(--t-sep)] overflow-hidden">
+                      <span class="text-xs font-bold text-[var(--t-ink)] pl-2.5 ${canKick ? 'pr-1.5' : 'pr-2.5'} py-1">${esc(display)}${isRoomOwner ? '（建立者）' : ''}</span>
+                      ${canKick ? `<button type="button" data-action="fs-remove-member" data-uid="${esc(uid)}" data-name="${esc(display)}" class="pr-2 pl-1 py-1 text-xs font-extrabold text-[var(--t-danger)]" title="移除成員">✕</button>` : ''}
+                    </div>`;
+                }).join('')}
+              </div>
+            </div>
+            <div class="pt-2 border-t border-[var(--t-sep)] space-y-1.5">
+              <div class="text-xs font-extrabold text-[var(--t-ink)]">編輯紀錄（最近 30 筆 · 無法竄改）</div>
+              <div id="fsHistoryList" class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">${renderFsHistoryItems(fsCloud.history)}</div>
+            </div>
+          `;
+        })() : ''}
         ${fsCloud.lastError ? `<div class="text-xs font-bold text-[var(--t-danger)]">${esc(fsCloud.lastError)}</div>` : ''}
       `}
     </div>
@@ -2800,6 +2847,48 @@ function openCollabModal() {
         showToast(isOwner ? '已刪除群組' : '已退出群組');
       } catch (_) {
         showToast('操作失敗，請稍後再試');
+      }
+    };
+  });
+
+  const fsRegenBtn = document.getElementById('fsRegenInviteBtn');
+  if (fsRegenBtn) {
+    fsRegenBtn.onclick = async () => {
+      const ok = await showConfirmSheet({
+        title: '重設群組邀請碼？',
+        message: '重設後原本分享出去的舊邀請連結將立即失效（已加入的成員不受影響）。',
+        confirmText: '確定重設'
+      });
+      if (!ok) return;
+      fsRegenBtn.disabled = true;
+      try {
+        await fsCloud.regenerateInviteCode();
+        openCollabModal();
+        showToast('已重設邀請碼，請重新點「邀請」複製新連結');
+      } catch (err) {
+        showToast(err?.message || '重設邀請碼失敗');
+        fsRegenBtn.disabled = false;
+      }
+    };
+  }
+
+  box.querySelectorAll('[data-action="fs-remove-member"]').forEach((btn) => {
+    btn.onclick = async () => {
+      const targetUid = btn.dataset.uid;
+      const targetName = btn.dataset.name || '成員';
+      const ok = await showConfirmSheet({
+        title: `移除成員「${targetName}」？`,
+        message: '移除後對方將無法再存取或編輯這個群組（不影響既有記帳資料）。',
+        confirmText: '確定移除',
+        danger: true
+      });
+      if (!ok) return;
+      try {
+        await fsCloud.removeMember(fsCloud.activeRoomId, targetUid);
+        openCollabModal();
+        showToast(`已移除成員「${targetName}」`);
+      } catch (err) {
+        showToast(err?.message || '移除成員失敗');
       }
     };
   });
@@ -4164,6 +4253,7 @@ function render() {
   document.getElementById('headerDateRange').textContent = `${greeting}${statusText ? ` · ${statusText}` : ` · ${formatShortRange(trip.startDate, trip.endDate)}`}`;
   const syncBtn = document.getElementById('headerSyncBtn');
   if (syncBtn) syncBtn.classList.toggle('hidden', !(collab.isCloudEnabled() || fsCloud.isActive()));
+  updateSyncStatusDot();
   updateHeaderClock();
 
   const prevDayStrip = document.getElementById('dayPickerStrip');
@@ -4224,19 +4314,40 @@ function bindDynamicEvents() {
   });
   main.querySelectorAll('[data-action="delete-trip"]').forEach((btn) => {
     btn.onclick = async () => {
-      if (workspace.trips.length <= 1) return;
       const idx = workspace.trips.findIndex((t) => t.id === btn.dataset.id);
       if (idx < 0) return;
       const removed = workspace.trips[idx];
+      const isLast = workspace.trips.length <= 1;
       const ok = await showConfirmSheet({
-        title: `刪除旅程「${removed.tripTitle}」`,
-        message: '刪除後 5 秒內仍可點底部「復原」，確定要刪除這趟旅程嗎？',
-        confirmText: '確定刪除',
+        title: isLast ? `移除「${removed.tripTitle}」？` : `刪除旅程「${removed.tripTitle}」`,
+        message: isLast
+          ? '移除後會改為一趟空白新旅程（不含範例景點與記帳），5 秒內仍可點「復原」。'
+          : '刪除後 5 秒內仍可點底部「復原」，確定要刪除這趟旅程嗎？',
+        confirmText: isLast ? '移除並改為空白' : '確定刪除',
         danger: true
       });
       if (!ok) return;
       const prevActiveId = workspace.activeTripId;
       collab.markDeleted(workspace, removed.id);
+      if (isLast) {
+        const blank = createBlankTrip({
+          countryCode: removed.countryCode || 'JP',
+          currentUser: fsCloud.isSignedIn() ? fsCloud.getDisplayName() : (removed.currentUser || '我')
+        });
+        workspace.trips = [blank];
+        workspace.activeTripId = blank.id;
+        ui.selectedDayIdx = 0;
+        ui.tripFormMode = 'edit';
+        persist(); ensureWeatherForSelectedDay();
+        showToast(`已移除「${removed.tripTitle}」並建立空白新旅程`, () => {
+          collab.unmarkDeleted(workspace, removed.id);
+          workspace.trips = [removed];
+          workspace.activeTripId = prevActiveId;
+          persist(); ensureWeatherForSelectedDay();
+          showToast(`已復原「${removed.tripTitle}」`);
+        });
+        return;
+      }
       workspace.trips.splice(idx, 1);
       if (workspace.activeTripId === removed.id) { workspace.activeTripId = workspace.trips[0].id; ui.selectedDayIdx = 0; }
       persist(); ensureWeatherForSelectedDay();
