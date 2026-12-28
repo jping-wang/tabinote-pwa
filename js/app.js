@@ -20,7 +20,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v44';
+const APP_VERSION = 'v45';
 
 const RELEASE_NOTES = [
   {
@@ -328,22 +328,53 @@ if (pendingFsInvite) {
   try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) {}
 }
 
+function renderFsHistoryItems(list = fsCloud.history) {
+  if (!Array.isArray(list) || list.length === 0) {
+    return `<div class="text-xs text-[var(--t-muted)] py-1.5">尚無編輯紀錄，修改行程或記帳後會自動記錄。</div>`;
+  }
+  return list.map((h) => {
+    const t = h.updatedAt
+      ? new Date(h.updatedAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+      : '';
+    return `
+      <div class="flex items-start justify-between gap-2 p-2 rounded-xl bg-[var(--t-bg)]">
+        <div class="min-w-0">
+          <div class="text-xs font-bold text-[var(--t-ink)] break-words">
+            <span class="font-extrabold text-[var(--t-primary)]">${esc(h.author || '成員')}</span> ${esc(h.summary || '')}
+          </div>
+        </div>
+        <span class="text-xs font-mono text-[var(--t-muted)] shrink-0">${esc(t)}</span>
+      </div>`;
+  }).join('');
+}
+
+function bindCurrentUserToNickname(trip) {
+  if (!trip || !fsCloud.isSignedIn()) return;
+  const nick = fsCloud.getDisplayName();
+  if (!nick) return;
+  if (!Array.isArray(trip.members)) trip.members = [];
+  if (!trip.members.includes(nick)) trip.members.push(nick);
+  trip.currentUser = nick;
+}
+
 function startFirestoreSubscription(roomId) {
   if (!roomId || !fsCloud.isSignedIn()) return;
-  fsCloud.subscribeRoom(roomId, (assembled, notice) => {
-    const prevTrip = getActiveTrip();
-    const prevUser = prevTrip?.currentUser;
-    workspace = assembled;
-    const nextTrip = getActiveTrip();
-    if (nextTrip && prevUser && nextTrip.members?.includes(prevUser)) {
-      nextTrip.currentUser = prevUser;
+  fsCloud.subscribeRoom(
+    roomId,
+    (assembled, notice) => {
+      workspace = assembled;
+      bindCurrentUserToNickname(getActiveTrip());
+      collab.saveLocalOnly(workspace);
+      clampSelectedDay();
+      render();
+      ensureWeatherForSelectedDay();
+      if (notice) showToast(notice);
+    },
+    (historyList) => {
+      const box = document.getElementById('fsHistoryList');
+      if (box) box.innerHTML = renderFsHistoryItems(historyList);
     }
-    collab.saveLocalOnly(workspace);
-    clampSelectedDay();
-    render();
-    ensureWeatherForSelectedDay();
-    if (notice) showToast(notice);
-  });
+  );
 }
 
 const loaded = collab.loadState();
@@ -2396,6 +2427,11 @@ function openCollabModal() {
           <button id="fsSignOutBtn" type="button" class="shrink-0 text-xs font-bold px-3 py-1.5 rounded-full bg-[var(--t-card)] border border-[var(--t-sep)] text-[var(--t-danger)]">登出</button>
         </div>
 
+        <form id="fsNicknameForm" class="flex gap-1.5 items-center">
+          <input name="nickname" type="text" maxlength="40" value="${esc(fsCloud.getDisplayName())}" placeholder="設定我的暱稱（例：媽媽、小明）" required class="flex-1 min-w-0 px-3 py-2 ios-input text-xs font-bold" />
+          <button type="submit" class="px-3 py-2 rounded-xl bg-[var(--t-card)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-primary)] shrink-0">儲存暱稱</button>
+        </form>
+
         ${(() => {
           const rooms = fsCloud.rooms || [];
           if (rooms.length === 0) return `<p class="text-xs text-[var(--t-muted)]">尚未加入任何 Firestore 群組，請建立新群組（會自動匯入目前行程）或貼上邀請連結。</p>`;
@@ -2432,24 +2468,36 @@ function openCollabModal() {
           <input id="fsPasteInviteInput" type="text" placeholder="貼上邀請連結（含 #fsroom=...）" class="flex-1 min-w-0 px-3 py-2 ios-input text-xs" />
           <button id="fsJoinInviteBtn" type="button" class="px-3 py-2 rounded-xl bg-[var(--t-bg)] border border-[var(--t-sep)] text-xs font-extrabold text-[var(--t-ink)] shrink-0">加入</button>
         </div>
+
+        ${fsCloud.isActive() ? `
+          <div class="pt-2 border-t border-[var(--t-sep)] space-y-1.5">
+            <div class="text-xs font-extrabold text-[var(--t-ink)]">編輯紀錄（最近 30 筆 · 無法竄改）</div>
+            <div id="fsHistoryList" class="space-y-1.5 max-h-52 overflow-y-auto pr-0.5">${renderFsHistoryItems(fsCloud.history)}</div>
+          </div>
+        ` : ''}
         ${fsCloud.lastError ? `<div class="text-xs font-bold text-[var(--t-danger)]">${esc(fsCloud.lastError)}</div>` : ''}
       `}
     </div>
 
     <div class="ios-card p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <span class="text-sm font-extrabold text-[var(--t-ink)]">1. 編輯者身份</span>
-        ${collab.isCloudEnabled() ? `<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] truncate max-w-[55%]">跟隨：${esc(collab.cloudCfg.name)}</span>` : ''}
+        <span class="text-sm font-extrabold text-[var(--t-ink)]">${fsCloud.isSignedIn() ? '1. 分帳旅伴名單' : '1. 編輯者身份'}</span>
+        ${fsCloud.isSignedIn()
+          ? `<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] truncate max-w-[60%]">已鎖定：${esc(fsCloud.getDisplayName())}</span>`
+          : (collab.isCloudEnabled() ? `<span class="text-xs font-bold px-2 py-0.5 rounded-full bg-[var(--t-tint)] text-[var(--t-tint-text)] truncate max-w-[55%]">跟隨：${esc(collab.cloudCfg.name)}</span>` : '')}
       </div>
+      ${fsCloud.isSignedIn() ? `<p class="text-xs text-[var(--t-muted)]">編輯者身份已自動綁定你的 Google 帳號暱稱「${esc(fsCloud.getDisplayName())}」，避免誤用到他人身份。下方僅用於管理記帳分帳成員。</p>` : ''}
       <div class="flex flex-wrap gap-2">
         ${trip.members.map((m) => {
-          const isCur = trip.currentUser === m;
-          const canRemove = trip.members.length > 1;
+          const isCur = fsCloud.isSignedIn() ? m === fsCloud.getDisplayName() : trip.currentUser === m;
+          const canRemove = trip.members.length > 1 && !(fsCloud.isSignedIn() && m === fsCloud.getDisplayName());
           return `
             <div class="inline-flex items-center rounded-full overflow-hidden transition ${
               isCur ? 'bg-[var(--t-primary)] text-white' : 'bg-[var(--t-bg)] text-[var(--t-ink)]'
             }">
-              <button type="button" data-action="switch-user" data-member="${esc(m)}" class="text-sm pl-3.5 ${canRemove ? 'pr-2' : 'pr-3.5'} py-1.5 font-bold">${esc(m)}${isCur ? ' ✓' : ''}</button>
+              ${fsCloud.isSignedIn()
+                ? `<span class="text-sm pl-3.5 ${canRemove ? 'pr-2' : 'pr-3.5'} py-1.5 font-bold">${esc(m)}${isCur ? '（我）' : ''}</span>`
+                : `<button type="button" data-action="switch-user" data-member="${esc(m)}" class="text-sm pl-3.5 ${canRemove ? 'pr-2' : 'pr-3.5'} py-1.5 font-bold">${esc(m)}${isCur ? ' ✓' : ''}</button>`}
               ${canRemove ? `<button type="button" aria-label="移除旅伴" data-action="remove-member" data-member="${esc(m)}" class="pr-2.5 pl-1 py-1.5 text-xs font-extrabold opacity-75 hover:opacity-100" title="移除旅伴">✕</button>` : ''}
             </div>`;
         }).join('')}
@@ -2617,6 +2665,42 @@ function openCollabModal() {
         showToast('已登出 Google 帳號（已切回本機離線模式）');
       } catch (_) {
         showToast('登出失敗，請稍後再試');
+      }
+    };
+  }
+
+  const fsNickForm = document.getElementById('fsNicknameForm');
+  if (fsNickForm) {
+    fsNickForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const raw = e.target.nickname.value.trim();
+      if (!raw) return;
+      const btn = e.target.querySelector('button[type="submit"]');
+      if (btn) { btn.disabled = true; btn.textContent = '儲存中...'; }
+      const oldNick = fsCloud.getDisplayName();
+      try {
+        const nextNick = await fsCloud.setNickname(raw);
+        const curTrip = getActiveTrip();
+        if (curTrip) {
+          if (!Array.isArray(curTrip.members)) curTrip.members = [];
+          const oldIdx = curTrip.members.indexOf(oldNick);
+          if (oldIdx >= 0 && !curTrip.members.includes(nextNick)) {
+            curTrip.members[oldIdx] = nextNick;
+          } else if (!curTrip.members.includes(nextNick)) {
+            curTrip.members.push(nextNick);
+          }
+          curTrip.currentUser = nextNick;
+          persist();
+        }
+        if (fsCloud.isActive() && oldNick !== nextNick) {
+          fsCloud.appendHistory(`將暱稱改為「${nextNick}」`).catch(() => {});
+        }
+        openCollabModal();
+        showToast(`已更新暱稱為「${nextNick}」`);
+      } catch (err) {
+        console.warn('Save nickname failed:', err);
+        showToast(err?.message || '儲存暱稱失敗');
+        if (btn) { btn.disabled = false; btn.textContent = '儲存暱稱'; }
       }
     };
   }

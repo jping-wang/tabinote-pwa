@@ -21,6 +21,8 @@ import {
   getDocs,
   query,
   where,
+  orderBy,
+  limit,
   onSnapshot,
   writeBatch,
   arrayUnion,
@@ -30,6 +32,7 @@ import { firebaseConfig } from './firebase-config.js';
 import { normalizeWorkspaceState } from './data.js';
 
 const ACTIVE_ROOM_KEY = 'tabinote_fs_active_room_v1';
+const NICKNAME_KEY = 'tabinote_fs_nickname_v1';
 const SUBCOLLECTIONS = [
   { key: 'shoppingList', col: 'shopping' },
   { key: 'expenses', col: 'expenses' },
@@ -37,6 +40,15 @@ const SUBCOLLECTIONS = [
   { key: 'hotels', col: 'hotels' },
   { key: 'packingList', col: 'packing' }
 ];
+const COL_LABELS = {
+  days: '行程',
+  shopping: '購物',
+  expenses: '記帳',
+  tickets: '票券',
+  hotels: '住宿',
+  packing: '行李',
+  trips: '旅程設定'
+};
 
 function safeDocId(raw, fallback = 'item') {
   const s = String(raw || '').trim().replace(/[\/\\?#[\]]+/g, '-').slice(0, 120);
@@ -109,7 +121,9 @@ export class FirebaseCloudEngine {
     }
 
     this.user = null;
+    this.nickname = this._loadNickname();
     this.rooms = [];
+    this.history = [];
     this.activeRoomId = this._loadActiveRoomId();
     this.activeRoomMeta = null;
     this.connected = false;
@@ -119,13 +133,27 @@ export class FirebaseCloudEngine {
     this._authUnsub = null;
     this._roomUnsub = null;
     this._tripsUnsub = null;
+    this._historyUnsub = null;
     this._tripSubUnsubs = new Map(); // tripId -> unsub[]
     this._roomState = null; // { meta, trips: Map<id, meta>, subs: Map<id, { days, shoppingList, expenses, tickets, hotels, packingList }> }
     this._lastPushedHashes = new Map(); // path -> json string hash
     this._emitTimer = null;
     this._onRemoteWorkspace = null;
+    this._onHistoryChange = null;
     this._pushQueue = Promise.resolve();
     this._isApplyingRemote = false;
+  }
+
+  _loadNickname() {
+    try { return String(localStorage.getItem(NICKNAME_KEY) || '').trim().slice(0, 40); } catch (_) { return ''; }
+  }
+
+  _saveNickname(name) {
+    this.nickname = String(name || '').trim().slice(0, 40);
+    try {
+      if (this.nickname) localStorage.setItem(NICKNAME_KEY, this.nickname);
+      else localStorage.removeItem(NICKNAME_KEY);
+    } catch (_) {}
   }
 
   _loadActiveRoomId() {
@@ -149,12 +177,56 @@ export class FirebaseCloudEngine {
   }
 
   getDisplayName() {
-    return this.user?.displayName || this.user?.email?.split('@')[0] || '我';
+    return this.nickname || this.user?.displayName || this.user?.email?.split('@')[0] || '我';
   }
 
   getActiveRoom() {
     if (!this.activeRoomId) return null;
     return this.rooms.find((r) => r.id === this.activeRoomId) || this.activeRoomMeta || null;
+  }
+
+  async setNickname(rawName) {
+    if (!this.user) throw new Error('請先登入 Google 帳號');
+    const clean = String(rawName || '').trim().slice(0, 40);
+    if (!clean) throw new Error('暱稱不能為空白');
+    this._saveNickname(clean);
+    const now = Date.now();
+    await setDoc(doc(this.db, 'users', this.user.uid), {
+      displayName: clean,
+      updatedAt: now
+    }, { merge: true });
+    if (this.activeRoomId) {
+      try {
+        await updateDoc(doc(this.db, 'rooms', this.activeRoomId), {
+          [`memberNames.${this.user.uid}`]: clean,
+          updatedAt: now,
+          updatedBy: clean
+        });
+      } catch (err) {
+        console.warn('Failed to update room memberName:', err);
+      }
+    }
+    return clean;
+  }
+
+  async appendHistory(summary, roomId = this.activeRoomId) {
+    if (!this.user || !roomId) return false;
+    const cleanSummary = String(summary || '').trim().slice(0, 300);
+    if (!cleanSummary) return false;
+    const entryId = `h-${Date.now()}-${randomCode(4)}`;
+    try {
+      await setDoc(doc(this.db, 'rooms', roomId, 'history', entryId), {
+        id: entryId,
+        uid: this.user.uid,
+        author: this.getDisplayName().slice(0, 100),
+        summary: cleanSummary,
+        updatedAt: Date.now()
+      });
+      return true;
+    } catch (err) {
+      console.warn('Failed to append history:', err);
+      return false;
+    }
   }
 
   init(onAuthChange) {
@@ -164,6 +236,10 @@ export class FirebaseCloudEngine {
       this.lastError = '';
       if (user) {
         try {
+          const userSnap = await getDoc(doc(this.db, 'users', user.uid));
+          if (userSnap.exists() && userSnap.data()?.displayName) {
+            this._saveNickname(userSnap.data().displayName);
+          }
           await setDoc(doc(this.db, 'users', user.uid), {
             displayName: this.getDisplayName().slice(0, 100),
             email: user.email || '',
@@ -181,6 +257,7 @@ export class FirebaseCloudEngine {
       } else {
         this.unsubscribeRoom();
         this.rooms = [];
+        this.history = [];
         this.activeRoomMeta = null;
       }
       if (typeof onAuthChange === 'function') onAuthChange(this.user);
@@ -256,15 +333,17 @@ export class FirebaseCloudEngine {
   _collectWorkspaceOps(roomId, workspace, { forceAll = false } = {}) {
     const ops = [];
     const nextHashes = new Map();
+    const changedLabels = new Set();
     const norm = normalizeWorkspaceState(workspace);
     const now = Number(norm.updatedAt || Date.now());
-    const activeTrip = (norm.trips || []).find((t) => t.id === norm.activeTripId) || norm.trips?.[0];
+    const authorName = this.getDisplayName();
 
-    const recordSet = (path, ref, data, options) => {
+    const recordSet = (path, ref, data, options, label = '') => {
       const hash = stableStringify(data);
       nextHashes.set(path, hash);
       if (forceAll || this._lastPushedHashes.get(path) !== hash) {
         ops.push({ type: 'set', ref, data, options });
+        if (label) changedLabels.add(label);
       }
     };
 
@@ -273,7 +352,7 @@ export class FirebaseCloudEngine {
       activeTripId: norm.activeTripId || '',
       customCities: norm.customCities || {},
       updatedAt: now,
-      updatedBy: activeTrip?.currentUser || this.getDisplayName()
+      updatedBy: authorName
     });
     const roomMetaPath = `rooms/${roomId}`;
     recordSet(roomMetaPath, doc(this.db, 'rooms', roomId), roomMeta, { merge: true });
@@ -284,18 +363,20 @@ export class FirebaseCloudEngine {
       const tripId = safeDocId(trip.id, 'trip');
       const tripPath = `rooms/${roomId}/trips/${tripId}`;
       livePaths.add(tripPath);
-      recordSet(tripPath, doc(this.db, 'rooms', roomId, 'trips', tripId), extractTripMeta(trip), { merge: true });
+      recordSet(tripPath, doc(this.db, 'rooms', roomId, 'trips', tripId), extractTripMeta(trip), { merge: true }, '旅程設定');
 
       // Days subcollection
       (trip.days || []).forEach((day, idx) => {
         const dId = dayDocId(day, idx);
         const dayPath = `${tripPath}/days/${dId}`;
         livePaths.add(dayPath);
+        const dayLabel = `行程（第 ${day?.dayNumber || idx + 1} 天）`;
         recordSet(
           dayPath,
           doc(this.db, 'rooms', roomId, 'trips', tripId, 'days', dId),
           stripUndefined({ ...day, updatedAt: Number(day.updatedAt || now) }),
-          { merge: false }
+          { merge: false },
+          dayLabel
         );
       });
 
@@ -305,11 +386,15 @@ export class FirebaseCloudEngine {
           const itemId = safeDocId(item?.id, `${col}-${idx}`);
           const itemPath = `${tripPath}/${col}/${itemId}`;
           livePaths.add(itemPath);
+          const itemTitle = String(item?.title || item?.name || '').trim().slice(0, 24);
+          const isNew = !this._lastPushedHashes.has(itemPath);
+          const label = `${isNew ? '新增' : '更新'}${COL_LABELS[col] || col}${itemTitle ? ` · ${itemTitle}` : ''}`;
           recordSet(
             itemPath,
             doc(this.db, 'rooms', roomId, 'trips', tripId, col, itemId),
             stripUndefined({ ...item, id: itemId, updatedAt: Number(item.updatedAt || now) }),
-            { merge: false }
+            { merge: false },
+            label
           );
         });
       });
@@ -321,11 +406,19 @@ export class FirebaseCloudEngine {
         if (prevPath !== roomMetaPath && !livePaths.has(prevPath) && prevPath.startsWith(`rooms/${roomId}/`)) {
           const segments = prevPath.split('/');
           ops.push({ type: 'delete', ref: doc(this.db, ...segments) });
+          const colName = segments[4] || segments[2];
+          changedLabels.add(`刪除${COL_LABELS[colName] || '項目'}`);
         }
       });
     }
 
-    return { ops, nextHashes };
+    const summaryArr = Array.from(changedLabels);
+    let summary = '';
+    if (summaryArr.length === 1) summary = summaryArr[0];
+    else if (summaryArr.length > 1 && summaryArr.length <= 3) summary = summaryArr.join('、');
+    else if (summaryArr.length > 3) summary = `${summaryArr.slice(0, 2).join('、')} 等 ${summaryArr.length} 項變更`;
+
+    return { ops, nextHashes, summary };
   }
 
   async createRoom({ name, workspace }) {
@@ -364,6 +457,7 @@ export class FirebaseCloudEngine {
 
     this._saveActiveRoomId(roomId);
     this.activeRoomMeta = { id: roomId, ...roomDoc };
+    await this.appendHistory(`建立群組「${cleanName}」並匯入行程`, roomId);
     await this.refreshRooms();
     return this.activeRoomMeta;
   }
@@ -392,6 +486,7 @@ export class FirebaseCloudEngine {
     }, { merge: true });
 
     this._saveActiveRoomId(cleanRoomId);
+    await this.appendHistory('加入群組', cleanRoomId);
     await this.refreshRooms();
     return this.getActiveRoom();
   }
@@ -425,11 +520,14 @@ export class FirebaseCloudEngine {
     const roomId = this.activeRoomId;
     const run = async () => {
       if (this.activeRoomId !== roomId || !this.user) return false;
-      const { ops, nextHashes } = this._collectWorkspaceOps(roomId, workspace, { forceAll });
+      const { ops, nextHashes, summary } = this._collectWorkspaceOps(roomId, workspace, { forceAll });
       if (ops.length === 0) return true;
       await this._commitOps(ops);
       this._lastPushedHashes = nextHashes;
       this.lastSyncAt = Date.now();
+      if (summary) {
+        this.appendHistory(summary, roomId).catch(() => {});
+      }
       return true;
     };
     this._pushQueue = this._pushQueue.then(run, run);
@@ -517,12 +615,14 @@ export class FirebaseCloudEngine {
     this._tripSubUnsubs.set(tripId, unsubs);
   }
 
-  subscribeRoom(roomId, onRemoteWorkspace) {
+  subscribeRoom(roomId, onRemoteWorkspace, onHistoryChange = null) {
     this.unsubscribeRoom();
     if (!this.user || !roomId) return;
     this._saveActiveRoomId(roomId);
     this._onRemoteWorkspace = onRemoteWorkspace;
+    this._onHistoryChange = onHistoryChange;
     this._lastPushedHashes.clear();
+    this.history = [];
     this._roomState = { meta: null, trips: new Map(), subs: new Map() };
 
     this._roomUnsub = onSnapshot(doc(this.db, 'rooms', roomId), (snap) => {
@@ -535,7 +635,7 @@ export class FirebaseCloudEngine {
       const meta = { id: snap.id, ...snap.data() };
       this.activeRoomMeta = meta;
       this._roomState.meta = meta;
-      this._scheduleEmitWorkspace(!snap.metadata.hasPendingWrites ? '' : '');
+      this._scheduleEmitWorkspace('');
     }, (err) => {
       console.warn('Firestore room listener error:', err);
       this.connected = false;
@@ -564,6 +664,20 @@ export class FirebaseCloudEngine {
       console.warn('Firestore trips listener error:', err);
       this.lastError = err?.message || '讀取旅程失敗';
     });
+
+    const histQ = query(
+      collection(this.db, 'rooms', roomId, 'history'),
+      orderBy('updatedAt', 'desc'),
+      limit(30)
+    );
+    this._historyUnsub = onSnapshot(histQ, (snap) => {
+      this.history = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (typeof this._onHistoryChange === 'function') {
+        this._onHistoryChange(this.history);
+      }
+    }, (err) => {
+      console.warn('Firestore history listener error:', err);
+    });
   }
 
   unsubscribeRoom() {
@@ -579,12 +693,18 @@ export class FirebaseCloudEngine {
       try { this._tripsUnsub(); } catch (_) {}
       this._tripsUnsub = null;
     }
+    if (this._historyUnsub) {
+      try { this._historyUnsub(); } catch (_) {}
+      this._historyUnsub = null;
+    }
     this._tripSubUnsubs.forEach((unsubs) => {
       unsubs.forEach((u) => { try { u(); } catch (_) {} });
     });
     this._tripSubUnsubs.clear();
     this._roomState = null;
+    this.history = [];
     this.connected = false;
     this._onRemoteWorkspace = null;
+    this._onHistoryChange = null;
   }
 }

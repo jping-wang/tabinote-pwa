@@ -37,6 +37,11 @@ rules_version = '2';
 //   - rooms/{roomId}/trips/{tripId}/tickets/{itemId}
 //   - rooms/{roomId}/trips/{tripId}/hotels/{itemId}
 //   - rooms/{roomId}/trips/{tripId}/packing/{itemId}
+//   - rooms/{roomId}/history/{entryId} (immutable append-only edit history)
+//     Fields: id (optional string, 0..128 chars), uid (required string,
+//     must equal request.auth.uid), author (required string, 1..100 chars),
+//     summary (required string, 1..300 chars), updatedAt (required number >= 0
+//     or timestamp)
 //   Access: Authenticated members of the parent room only (checked via get()).
 //
 // ===============================================================
@@ -271,6 +276,24 @@ service cloud.firestore {
         match /packing/{itemId} {
           allow read, write: if isParentRoomMember(roomId);
         }
+      }
+
+      // Immutable edit history subcollection
+      match /history/{entryId} {
+        allow read: if isParentRoomMember(roomId);
+        allow create: if isParentRoomMember(roomId) &&
+                         request.resource.data.keys().hasAll(['uid', 'author', 'summary', 'updatedAt']) &&
+                         request.resource.data.keys().hasOnly(['id', 'uid', 'author', 'summary', 'updatedAt']) &&
+                         request.resource.data.uid == request.auth.uid &&
+                         request.resource.data.author is string &&
+                         request.resource.data.author.size() > 0 &&
+                         request.resource.data.author.size() <= 100 &&
+                         request.resource.data.summary is string &&
+                         request.resource.data.summary.size() > 0 &&
+                         request.resource.data.summary.size() <= 300 &&
+                         isValidUpdatedAt(request.resource.data.updatedAt) &&
+                         isValidOptionalString(request.resource.data, 'id', 0, 128);
+        allow update, delete: if false;
       }
     }
 
