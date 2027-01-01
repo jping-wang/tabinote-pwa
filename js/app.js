@@ -22,7 +22,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v57';
+const APP_VERSION = 'v58';
 
 const RELEASE_NOTES = [
   {
@@ -351,12 +351,40 @@ function renderFsHistoryItems(list = fsCloud.history) {
 }
 
 function bindCurrentUserToNickname(trip) {
-  if (!trip || !fsCloud.isSignedIn()) return;
-  const nick = fsCloud.getDisplayName();
-  if (!nick) return;
+  if (!trip || !fsCloud.isSignedIn()) return false;
+  let changed = false;
   if (!Array.isArray(trip.members)) trip.members = [];
-  if (!trip.members.includes(nick)) trip.members.push(nick);
-  trip.currentUser = nick;
+
+  const activeRoom = fsCloud.getActiveRoom();
+  if (activeRoom && Array.isArray(activeRoom.memberUids)) {
+    const namesMap = activeRoom.memberNames || {};
+    activeRoom.memberUids.forEach((uid) => {
+      const mName = String(namesMap[uid] || '').trim();
+      if (mName && !trip.members.includes(mName)) {
+        trip.members.push(mName);
+        changed = true;
+      }
+    });
+  }
+
+  const nick = fsCloud.getDisplayName();
+  if (nick) {
+    if (!trip.members.includes(nick)) {
+      trip.members.push(nick);
+      changed = true;
+    }
+    trip.currentUser = nick;
+  }
+  return changed;
+}
+
+function syncRoomMembersAcrossWorkspace() {
+  if (!fsCloud.isSignedIn() || !workspace?.trips) return false;
+  let anyChanged = false;
+  workspace.trips.forEach((t) => {
+    if (bindCurrentUserToNickname(t)) anyChanged = true;
+  });
+  return anyChanged;
 }
 
 function updateSyncStatusDot() {
@@ -456,8 +484,11 @@ function startFirestoreSubscription(roomId) {
       } else {
         workspace = assembled;
       }
-      bindCurrentUserToNickname(getActiveTrip());
+      const membersChanged = syncRoomMembersAcrossWorkspace();
       collab.saveLocalOnly(workspace);
+      if (membersChanged && fsCloud.isActive()) {
+        fsCloud.pushWorkspace(workspace).catch(() => {});
+      }
       clampSelectedDay();
       render();
       ensureWeatherForSelectedDay();
