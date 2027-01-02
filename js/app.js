@@ -22,7 +22,7 @@ const THEME_MODE_KEY = 'tabinote_theme_mode_v1';
 const GOOGLE_PLACES_KEY = 'tabinote_google_places_key_v1';
 const LAST_EXPORT_KEY = 'tabinote_last_export_at_v1';
 const HIDE_DONE_KEY = 'tabinote_hide_done_v1';
-const APP_VERSION = 'v58';
+const APP_VERSION = 'v59';
 
 const RELEASE_NOTES = [
   {
@@ -348,6 +348,14 @@ function renderFsHistoryItems(list = fsCloud.history) {
         <span class="text-xs font-mono text-[var(--t-muted)] shrink-0">${esc(t)}</span>
       </div>`;
   }).join('');
+}
+
+function normalizeTimeInput(raw, fallback = '12:00') {
+  const m = String(raw || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const hh = Math.min(23, Math.max(0, Number(m[1])));
+  const mm = Math.min(59, Math.max(0, Number(m[2])));
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
 }
 
 function bindCurrentUserToNickname(trip) {
@@ -1449,7 +1457,7 @@ function renderItinerary() {
             <input id="spotMapsUrlInput" name="mapsUrl" type="text" placeholder="貼上 Google 地圖分享文字或短網址（自動帶名稱）" class="w-full px-3.5 py-2.5 ios-input text-sm" />
             <input id="spotTitleInput" name="title" type="text" placeholder="地點名稱（必填）" required class="w-full px-3.5 py-2.5 ios-input font-semibold" />
             <div class="grid grid-cols-2 gap-2">
-              <input name="time" type="text" value="15:00" required class="px-3 py-2.5 ios-input font-mono font-bold text-sm" />
+              <input name="time" type="time" value="15:00" required class="px-3 py-2.5 ios-input font-mono font-bold text-sm" />
               <select name="category" class="px-3 py-2.5 ios-input font-bold text-sm">
                 <option>景點</option><option>活動</option><option>美食</option><option>購物</option><option>交通</option><option>住宿</option>
               </select>
@@ -1473,12 +1481,12 @@ function renderItinerary() {
             <div class="grid grid-cols-3 gap-1.5">
               <input name="depStation" type="text" placeholder="出發站（例：東京）" required class="px-2.5 py-2 ios-input text-xs font-bold" />
               <input name="depPlatform" type="text" placeholder="月台／乘車處" class="px-2.5 py-2 ios-input text-xs" />
-              <input name="depTime" type="text" value="09:30" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
+              <input name="depTime" type="time" value="09:30" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
             </div>
             <div class="grid grid-cols-3 gap-1.5">
               <input name="arrStation" type="text" placeholder="抵達站（例：京都）" required class="px-2.5 py-2 ios-input text-xs font-bold" />
               <input name="arrPlatform" type="text" placeholder="出口／月台" class="px-2.5 py-2 ios-input text-xs" />
-              <input name="arrTime" type="text" value="11:45" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
+              <input name="arrTime" type="time" value="11:45" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
             </div>
             <div class="grid grid-cols-2 gap-2">
               <input name="seatInfo" type="text" placeholder="車廂座位（如 7號車 12A）" class="px-3 py-2 ios-input text-sm" />
@@ -1496,12 +1504,12 @@ function renderItinerary() {
             <div class="grid grid-cols-3 gap-1.5">
               <input name="depAirport" type="text" value="TPE 桃園" required class="px-2.5 py-2 ios-input text-xs font-bold" />
               <input name="depTerminal" type="text" value="第 2 航廈" class="px-2.5 py-2 ios-input text-xs" />
-              <input name="depTime" type="text" value="08:50" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
+              <input name="depTime" type="time" value="08:50" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
             </div>
             <div class="grid grid-cols-3 gap-1.5">
               <input name="arrAirport" type="text" value="${esc(profile.defaultArrAirport)}" required class="px-2.5 py-2 ios-input text-xs font-bold" />
               <input name="arrTerminal" type="text" value="第 1 航廈" class="px-2.5 py-2 ios-input text-xs" />
-              <input name="arrTime" type="text" value="13:15" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
+              <input name="arrTime" type="time" value="13:15" required class="px-2.5 py-2 ios-input font-mono text-xs font-bold" />
             </div>
             <div class="grid grid-cols-2 gap-2">
               <input name="bookingRef" type="text" placeholder="訂位代號（選填）" class="px-3 py-2 ios-input font-mono uppercase text-sm" />
@@ -4286,7 +4294,7 @@ function openEditItemModal(type, id) {
       <form id="editRecordForm" class="ios-card p-4 space-y-2.5">
         <input name="title" type="text" value="${esc(item.title)}" required class="w-full px-3 py-2.5 ios-input font-semibold" />
         <div class="grid grid-cols-2 gap-2">
-          <input name="time" type="text" value="${esc(item.time)}" required class="px-3 py-2 ios-input font-mono font-bold text-sm" />
+          <input name="time" type="time" value="${esc(normalizeTimeInput(item.time, '12:00'))}" required class="px-3 py-2 ios-input font-mono font-bold text-sm" />
           <select name="category" class="px-3 py-2 ios-input font-bold text-sm">${['景點', '活動', '美食', '購物', '交通', '住宿'].map((c) => `<option ${item.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select>
         </div>
         <input name="transport" type="text" value="${esc(item.transport || '')}" placeholder="交通方式" class="w-full px-3 py-2 ios-input text-sm" />
@@ -4348,12 +4356,12 @@ function openEditItemModal(type, id) {
         <div class="grid grid-cols-3 gap-1.5">
           <input name="depAirport" type="text" value="${esc(fl.depAirport || '')}" required class="px-2 py-2 ios-input text-xs font-bold" />
           <input name="depTerminal" type="text" value="${esc(fl.depTerminal || '')}" class="px-2 py-2 ios-input text-xs" />
-          <input name="depTime" type="text" value="${esc(fl.depTime || item.time)}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
+          <input name="depTime" type="time" value="${esc(normalizeTimeInput(fl.depTime || item.time, '08:50'))}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
         </div>
         <div class="grid grid-cols-3 gap-1.5">
           <input name="arrAirport" type="text" value="${esc(fl.arrAirport || '')}" required class="px-2 py-2 ios-input text-xs font-bold" />
           <input name="arrTerminal" type="text" value="${esc(fl.arrTerminal || '')}" class="px-2 py-2 ios-input text-xs" />
-          <input name="arrTime" type="text" value="${esc(fl.arrTime || '')}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
+          <input name="arrTime" type="time" value="${esc(normalizeTimeInput(fl.arrTime || '', ''))}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
         </div>
         <div class="grid grid-cols-2 gap-2">
           <input name="bookingRef" type="text" value="${esc(fl.bookingRef || '')}" placeholder="訂位代號" class="px-3 py-2 ios-input font-mono uppercase text-sm" />
@@ -4394,12 +4402,12 @@ function openEditItemModal(type, id) {
         <div class="grid grid-cols-3 gap-1.5">
           <input name="depStation" type="text" value="${esc(tr.depStation || '')}" required class="px-2 py-2 ios-input text-xs font-bold" />
           <input name="depPlatform" type="text" value="${esc(tr.depPlatform || '')}" placeholder="月台" class="px-2 py-2 ios-input text-xs" />
-          <input name="depTime" type="text" value="${esc(tr.depTime || item.time)}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
+          <input name="depTime" type="time" value="${esc(normalizeTimeInput(tr.depTime || item.time, '09:30'))}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
         </div>
         <div class="grid grid-cols-3 gap-1.5">
           <input name="arrStation" type="text" value="${esc(tr.arrStation || '')}" required class="px-2 py-2 ios-input text-xs font-bold" />
           <input name="arrPlatform" type="text" value="${esc(tr.arrPlatform || '')}" placeholder="出口" class="px-2 py-2 ios-input text-xs" />
-          <input name="arrTime" type="text" value="${esc(tr.arrTime || '')}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
+          <input name="arrTime" type="time" value="${esc(normalizeTimeInput(tr.arrTime || '', ''))}" required class="px-2 py-2 ios-input font-mono text-xs font-bold" />
         </div>
         <div class="grid grid-cols-2 gap-2">
           <input name="seatInfo" type="text" value="${esc(tr.seatInfo || '')}" placeholder="車廂座位" class="px-3 py-2 ios-input text-sm" />
