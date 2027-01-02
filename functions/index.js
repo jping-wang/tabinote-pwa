@@ -9,6 +9,7 @@ const db = getFirestore();
 
 const geminiApiKey = defineSecret('GEMINI_API_KEY');
 const MAX_DAILY_AI_CALLS = 20;
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const COMMON_OPTS = {
   region: 'asia-east1',
@@ -77,6 +78,29 @@ function getAiClient() {
   return new GoogleGenAI({ apiKey: key });
 }
 
+async function generateWithGemini(params) {
+  const ai = getAiClient();
+  try {
+    return await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      ...params
+    });
+  } catch (err) {
+    const status = Number(err?.status) || 0;
+    console.error('Gemini API error:', status, err?.message || err);
+    if (status === 429) {
+      throw new HttpsError('resource-exhausted', 'AI 服務目前較繁忙，請稍候再試。');
+    }
+    if (status === 401 || status === 403) {
+      throw new HttpsError('failed-precondition', 'GEMINI_API_KEY 無效或權限不足，請檢查後台設定。');
+    }
+    if (status === 404) {
+      throw new HttpsError('failed-precondition', `AI 模型 (${GEMINI_MODEL}) 無法使用，請更新設定。`);
+    }
+    throw new HttpsError('internal', 'AI 服務暫時發生錯誤，請稍後再試。');
+  }
+}
+
 function parseImageDataUrl(raw) {
   const str = String(raw || '').trim();
   const match = str.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i);
@@ -101,9 +125,7 @@ exports.parseBookingEmail = onCall(COMMON_OPTS, async (request) => {
     throw new HttpsError('invalid-argument', '文字過長（上限 15,000 字），請只貼上主要訂位資訊。');
   }
 
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+  const response = await generateWithGemini({
     contents: `請從以下旅遊確認信文字中萃取出結構化資訊（以繁體中文回覆）。若為機票請回傳 type="flight"；飯店住宿請回傳 type="hotel"；一般餐廳/活動/景點預約請回傳 type="spot"。\n\n確認信內容：\n${text}`,
     config: {
       responseMimeType: 'application/json',
@@ -152,9 +174,7 @@ exports.checkRouteOrder = onCall(COMMON_OPTS, async (request) => {
     `${idx + 1}. [${it.time || '--:--'}] ${it.category || ''}｜${String(it.title || '').slice(0, 80)}${it.transport ? `（${String(it.transport).slice(0, 40)}）` : ''}`
   ).join('\n');
 
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+  const response = await generateWithGemini({
     contents: `你是一位熟悉自由行路線規劃的旅遊助手。請檢查以下「${dayLabel}」（城市：${cities || '未指定'}）的行程順序是否順路、有沒有來回繞路或時間過緊的問題。\n\n行程：\n${lines}\n\n請用簡潔好讀的繁體中文條列回覆：\n1. 順路度評分（1-10）與一句總評\n2. 是否有明顯繞路或趕時間的地方\n3. 建議的調整順序（若已經很順路就鼓勵保持原順序）`,
     config: {
       temperature: 0.3
@@ -176,9 +196,7 @@ exports.translatePhoto = onCall(COMMON_OPTS, async (request) => {
     ? '你是一位貼心的旅遊翻譯助手。請辨識這張藥妝／食品包裝照片，並用簡潔好讀的繁體中文回覆：\n1. 商品名稱（原文＋中文）\n2. 主要用途／功效\n3. 建議用法／用量\n4. 注意事項與禁忌提醒（如兒童、孕婦、過敏原或警語）'
     : '你是一位貼心的旅遊翻譯助手。請翻譯這張菜單照片，並用簡潔好讀的繁體中文條列回覆：\n1. 菜色名稱與價格（保留原文方便點餐指給店員看）\n2. 簡單口味／食材說明\n3. 過敏原與飲食提醒（是否含牛／豬／海鮮／花生／辣度等）';
 
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+  const response = await generateWithGemini({
     contents: [
       { inlineData: { mimeType: img.mimeType, data: img.data } },
       { text: prompt }
@@ -199,9 +217,7 @@ exports.parseReceipt = onCall(COMMON_OPTS, async (request) => {
   const img = parseImageDataUrl(request.data?.imageDataUrl);
   const defaultCurrency = String(request.data?.defaultCurrency || 'JPY').slice(0, 8).toUpperCase();
 
-  const ai = getAiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+  const response = await generateWithGemini({
     contents: [
       { inlineData: { mimeType: img.mimeType, data: img.data } },
       {
